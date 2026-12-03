@@ -402,6 +402,7 @@ void MainWindow::setupPasscodeLock() {
 	if (_intro) {
 		_intro->hide();
 	}
+	checkActivation();
 	if (animated) {
 		_passcodeLock->showAnimated(std::move(oldContentCache));
 	} else {
@@ -429,6 +430,7 @@ void MainWindow::setupSetupEmailLock() {
 	if (_passcodeLock) {
 		_passcodeLock->hide();
 	}
+	checkActivation();
 	if (animated) {
 		_setupEmailLock->showAnimated(std::move(oldContentCache));
 	} else {
@@ -645,6 +647,9 @@ void MainWindow::ensureLayerCreated() {
 	if (const auto controller = sessionController()) {
 		controller->enableGifPauseReason(Window::GifPauseReason::Layer);
 	}
+	InvokeQueued(this, [=] {
+		checkActivation();
+	});
 }
 
 void MainWindow::destroyLayer() {
@@ -811,15 +816,23 @@ void MainWindow::themeUpdated(const Window::Theme::BackgroundUpdate &data) {
 }
 
 bool MainWindow::markingAsRead() const {
+	return contentShown()
+		&& (AutoScrollInactiveChat.value()
+			|| (isActive() && !_main->session().updates().isIdle()));
+}
+
+bool MainWindow::countingReads() const {
+	return contentShown() && isActive();
+}
+
+bool MainWindow::contentShown() const {
 	return _main
 		&& !_main->isHidden()
 		&& !_main->animatingShow()
 		&& !_layer
 		&& !isHidden()
 		&& !isMinimized()
-		&& windowHandle()->isExposed()
-		&& (AutoScrollInactiveChat.value()
-			|| (isActive() && !_main->session().updates().isIdle()));
+		&& windowHandle()->isExposed();
 }
 
 void MainWindow::checkActivation() {

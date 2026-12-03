@@ -177,6 +177,7 @@ public:
 
 	void setItemsRevealHeight(int revealHeight);
 	void changeItemsRevealHeight(int revealHeight);
+	void registerReadMetricsActivity(); // The user scrolled.
 	void checkActivation();
 	void recountHistoryGeometry(bool initial = false);
 	void updateSize();
@@ -342,7 +343,7 @@ private:
 	void onTouchSelect();
 	void onTouchScrollTimer();
 	void markReadMetricsStale();
-	void registerReadMetricsActivity();
+	void refreshReadMetricsScreen();
 
 	[[nodiscard]] static int SelectionViewOffset(
 		not_null<const HistoryInner*> inner,

@@ -52,6 +52,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_todo_list.h"
 #include "data/data_user.h"
 #include "data/data_web_page.h"
+#include "history/view/history_view_visit_actions.h"
 #include "main/main_session.h"
 #include "media/audio/media_audio.h"
 #include "media/player/media_player_float.h"
@@ -419,7 +420,8 @@ void HistoryMessageForwarded::create(
 	text.setLink(
 		1,
 		IsForwardedFromChannel(originalSender)
-			? JumpToMessageClickHandler(originalSender, originalId)
+			? HistoryView::VisitForwardHeaderLink(
+				JumpToMessageClickHandler(originalSender, originalId))
 			: originalSender
 			? originalSender->openLink()
 			: HiddenSenderInfo::ForwardClickHandler());

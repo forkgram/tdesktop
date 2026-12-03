@@ -77,6 +77,7 @@ public:
 
 	void checkActivation() override;
 	[[nodiscard]] bool markingAsRead() const;
+	[[nodiscard]] bool countingReads() const;
 
 	bool takeThirdSectionFromLayer();
 
@@ -135,6 +136,8 @@ protected:
 	void clearWidgetsHook() override;
 
 private:
+	[[nodiscard]] bool contentShown() const;
+
 	void applyInitialWorkMode();
 	[[nodiscard]] bool countsForFpsCounter(QObject *object) const;
 	[[nodiscard]] bool matchesFpsCounterKey(
