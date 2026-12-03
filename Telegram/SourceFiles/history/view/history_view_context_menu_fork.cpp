@@ -228,10 +228,8 @@ void AddGroupSelected(
 	auto item = base::make_unique_q<Ui::Menu::Action>(
 		menu->menu(),
 		menu->menu()->st(),
-		Ui::Menu::CreateAction(
-			menu.get(),
-			tr::lng_context_group_items(tr::now),
-			[=] { callback(false); }),
+		tr::lng_context_group_items(tr::now),
+		[=] { callback(false); },
 		&st::menuIconDockBounce,
 		&st::menuIconDockBounce);
 
