@@ -1034,9 +1034,9 @@ void psSendToMenu(bool send, bool silent) {
 }
 
 // Stub while we still support Windows 7, YY-Thunks has it in Qt 6 builds.
-#ifndef DESKTOP_APP_WIN7_BASELINE
 extern "C" {
 
+#ifndef DESKTOP_APP_WIN7_BASELINE
 STDAPI GetDpiForMonitor(
 		_In_ HMONITOR hmonitor,
 		_In_ MONITOR_DPI_TYPE dpiType,
@@ -1047,5 +1047,14 @@ STDAPI GetDpiForMonitor(
 		: E_FAIL;
 }
 
-} // extern "C"
 #endif // !DESKTOP_APP_WIN7_BASELINE
+
+STDAPI GetScaleFactorForMonitor(
+		_In_ HMONITOR hMon,
+		_Out_ DEVICE_SCALE_FACTOR *pScale) {
+	return Dlls::GetScaleFactorForMonitor
+		? Dlls::GetScaleFactorForMonitor(hMon, pScale)
+		: E_FAIL;
+}
+
+} // extern "C"

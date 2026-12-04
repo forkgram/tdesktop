@@ -275,7 +275,7 @@ void Folder::paintUserpic(
 	p.setPen(Qt::NoPen);
 	p.setBrush(overrideBg ? *overrideBg : st::historyPeerArchiveUserpicBg);
 	{
-		PainterHighQualityEnabler hq(p);
+		auto hq = PainterHighQualityEnabler(p);
 		Core::App().settings().fork().squareUserpics()
 			? p.drawRect(x, y, size, size)
 			: p.drawEllipse(x, y, size, size);

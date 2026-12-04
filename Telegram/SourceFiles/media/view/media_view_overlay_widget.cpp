@@ -6995,7 +6995,7 @@ void OverlayWidget::paintRadialLoadingContent(
 		p.setPen(Qt::NoPen);
 		p.setBrush(brush);
 		{
-			PainterHighQualityEnabler hq(p);
+			auto hq = PainterHighQualityEnabler(p);
 			p.drawEllipse(inner);
 		}
 		p.setOpacity(1.);
