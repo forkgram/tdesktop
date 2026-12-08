@@ -68,7 +68,7 @@ constexpr auto kAckSendWaiting = 10 * crl::time(1000);
 
 constexpr auto kCutContainerOnSize = 16 * 1024;
 
-auto SyncTimeRequestDuration = kFastRequestDuration;
+std::atomic<crl::time> SyncTimeRequestDuration = kFastRequestDuration;
 
 using namespace details;
 

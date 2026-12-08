@@ -86,7 +86,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/basic_click_handlers.h"
 #include "ui/delayed_activation.h"
-#include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
 #include "wallet/wallet_panel.h"
@@ -107,6 +106,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_menu_icons.h"
 #include "styles/style_wallet.h"
 
+#include <QtGui/QPainter>
 #include <QSvgRenderer>
 
 namespace InlineBots {
@@ -198,7 +198,7 @@ constexpr auto kPopularAppBotsLimit = 100;
 		QImage::Format_ARGB32_Premultiplied);
 	image.setDevicePixelRatio(ratio);
 	image.fill(Qt::transparent);
-	auto painter = Painter(&image);
+	auto painter = QPainter(&image);
 	emoji.paint(painter, Ui::Text::CustomEmoji::Context{
 		.textColor = textColor,
 		.size = QSize(size, size),
@@ -554,7 +554,7 @@ void FillBotUsepic(
 	}, title->lifetime());
 	if (icon) {
 		title->paintRequest() | rpl::on_next([=] {
-			auto p = Painter(title);
+			auto p = QPainter(title);
 			p.fillRect(title->rect(), Qt::transparent);
 			const auto x = std::min(
 				titleLabel->textMaxWidth() + st::lineWidth,
@@ -757,7 +757,7 @@ private:
 	int contentHeight() const override;
 
 	void prepare();
-	void paint(Painter &p);
+	void paint(QPainter &p);
 
 	const std::shared_ptr<Ui::Show> _show;
 	const style::Menu &_st;
@@ -796,7 +796,7 @@ BotAction::BotAction(
 
 	paintRequest(
 	) | rpl::on_next([=] {
-		Painter p(this);
+		auto p = QPainter(this);
 		paint(p);
 	}, lifetime());
 
@@ -804,7 +804,7 @@ BotAction::BotAction(
 	prepare();
 }
 
-void BotAction::paint(Painter &p) {
+void BotAction::paint(QPainter &p) {
 	const auto selected = isSelected();
 	if (selected && _st.itemBgOver->c.alpha() < 255) {
 		p.fillRect(0, 0, width(), _height, _st.itemBg);
@@ -2877,6 +2877,10 @@ void AttachWebView::requestAddToMenu(
 	process.requestId = _session->api().request(
 		MTPmessages_GetAttachMenuBot(bot->inputUser())
 	).done([=](const MTPAttachMenuBotsBot &result) {
+		if (Core::App().passcodeLocked()) {
+			finish(AddToMenuResult::Cancelled, {});
+			return;
+		}
 		_addToMenu[bot].requestId = 0;
 		const auto &data = result.data();
 		_session->data().processUsers(data.vusers());
@@ -2956,6 +2960,9 @@ void AttachWebView::resolveUsername(
 }
 
 void AttachWebView::open(WebViewDescriptor &&descriptor) {
+	if (Core::App().passcodeLocked()) {
+		return;
+	}
 	for (const auto &instance : _instances) {
 		if (instance->bot() == descriptor.bot
 			&& instance->source() == descriptor.source) {

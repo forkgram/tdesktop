@@ -248,7 +248,7 @@ void FillWaveform(VoiceData *roundData) {
 }
 
 void PaintWaveform(
-		Painter &p,
+		QPainter &p,
 		const PaintContext &context,
 		const VoiceData *voiceData,
 		int availableWidth,
@@ -714,12 +714,12 @@ QSize Document::countCurrentSize(int newWidth) {
 	return { newWidth, newHeight };
 }
 
-void Document::draw(Painter &p, const PaintContext &context) const {
+void Document::draw(QPainter &p, const PaintContext &context) const {
 	draw(p, context, width(), LayoutMode::Full, adjustedBubbleRounding());
 }
 
 void Document::draw(
-		Painter &p,
+		QPainter &p,
 		const PaintContext &context,
 		int width,
 		LayoutMode mode,
@@ -817,7 +817,13 @@ void Document::draw(
 			bool over = ClickHandler::showAsActive(lnk);
 			p.setFont(over ? st::semiboldFont->underline() : st::semiboldFont);
 			p.setPen(stm->msgFileThumbLinkFg);
-			p.drawTextLeft(nameleft, linktop, width, thumbed->link, thumbed->linkw);
+			Ui::DrawTextLeft(
+				p,
+				nameleft,
+				linktop,
+				width,
+				thumbed->link,
+				thumbed->linkw);
 		}
 	} else {
 		p.setPen(Qt::NoPen);
@@ -831,13 +837,16 @@ void Document::draw(
 			paintPlaybackBlobs(p, context, inner);
 		}
 
+		const auto selectionOverlay = context.selected()
+			? &context.textPalette->selectOverlay
+			: nullptr;
 		const auto coverDrawn = _data->isSongWithCover()
 			&& DrawThumbnailAsSongCover(
 				p,
 				context.st->songCoverOverlayFg(),
 				_dataMedia,
 				inner,
-				context.selected());
+				selectionOverlay);
 		if (!coverDrawn) {
 			if (_transcribedRound) {
 				if (const auto voice = Get<HistoryDocumentVoice>()) {
@@ -850,7 +859,7 @@ void Document::draw(
 								st::transparent,
 								_dataMedia,
 								inner,
-								context.selected());
+								selectionOverlay);
 						}
 					}
 				}
@@ -1070,7 +1079,7 @@ void Document::draw(
 	auto statusText = voiceStatusOverride.isEmpty() ? _statusText : voiceStatusOverride;
 	p.setFont(st::normalFont);
 	p.setPen(stm->mediaFg);
-	p.drawTextLeft(nameleft, statustop, width, statusText);
+	Ui::DrawTextLeft(p, nameleft, statustop, width, statusText);
 
 	if (_realParent->isUnreadMedia() && !mediaEditor) {
 		auto w = st::normalFont->width(statusText);
@@ -1102,8 +1111,8 @@ void Document::draw(
 			.position = { st::msgPadding.left(), bottom },
 			.availableWidth = captionw,
 			.clip = context.clip,
-			.palette = &p.textPalette(),
-			.paused = p.inactive(),
+			.palette = context.textPalette,
+			.paused = context.paused,
 			.selection = selection,
 			.highlight = range.empty() ? nullptr : &highlight,
 		});
@@ -1120,7 +1129,7 @@ void Document::draw(
 	}
 	if (captioned) {
 		p.setPen(stm->historyTextFg);
-		_parent->prepareCustomEmojiPaint(p, context, captioned->caption);
+		_parent->prepareCustomEmojiPaint(captioned->caption);
 
 		auto highlightRequest = context.computeHighlightCache();
 		captioned->caption.draw(p, {
@@ -1241,14 +1250,15 @@ void Document::ensureDataMediaCreated() const {
 }
 
 bool Document::downloadInCorner() const {
-	return _data->isAudioFile()
+	return !_hideCornerDownload
+		&& _data->isAudioFile()
 		&& _realParent->allowsMediaDownloadControls()
 		&& _data->canBeStreamed()
 		&& !_data->inappPlaybackFailed();
 }
 
 void Document::drawCornerDownload(
-		Painter &p,
+		QPainter &p,
 		const PaintContext &context,
 		LayoutMode mode) const {
 	if (dataLoaded()
@@ -1874,7 +1884,7 @@ QSize Document::sizeForGrouping(int width) const {
 }
 
 void Document::drawGrouped(
-		Painter &p,
+		QPainter &p,
 		const PaintContext &context,
 		const QRect &geometry,
 		RectParts sides,
@@ -1921,7 +1931,7 @@ TextState Document::getStateGrouped(
 }
 
 void Document::paintPlaybackBlobs(
-		Painter &p,
+		QPainter &p,
 		const PaintContext &context,
 		QRect inner) const {
 	if (anim::Disabled() || _drawTtl) {
@@ -2121,11 +2131,11 @@ void Document::TooltipFilename::updateTooltipForState(
 }
 
 bool DrawThumbnailAsSongCover(
-		Painter &p,
+		QPainter &p,
 		const style::color &colored,
 		const std::shared_ptr<Data::DocumentMedia> &dataMedia,
 		const QRect &rect,
-		bool selected) {
+		const style::color *selectionOverlay) {
 	if (!dataMedia) {
 		return false;
 	}
@@ -2147,10 +2157,10 @@ bool DrawThumbnailAsSongCover(
 	} else {
 		return false;
 	}
-	if (selected) {
+	if (selectionOverlay) {
 		auto selectedCover = Images::Colored(
 			cover.toImage(),
-			p.textPalette().selectOverlay);
+			*selectionOverlay);
 		cover = QPixmap::fromImage(
 			std::move(selectedCover),
 			Qt::ColorOnly);

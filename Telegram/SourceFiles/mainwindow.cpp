@@ -264,7 +264,7 @@ void MainWindow::ensureFpsCounterCreated() {
 			return;
 		}
 		const auto &tooltip = st::defaultTooltip;
-		auto p = Painter(_fpsCounter);
+		auto p = QPainter(_fpsCounter);
 		{
 			auto hq = PainterHighQualityEnabler(p);
 			p.setPen(QPen(st::boxTextFgGood, st::lineWidth));

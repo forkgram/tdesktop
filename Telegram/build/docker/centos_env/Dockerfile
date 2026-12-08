@@ -195,18 +195,19 @@ RUN <<EOF
 git init patches
 cd patches
 git remote add origin https://github.com/desktop-app/patches.git
-git fetch --depth=1 origin cb0462cbe5e54f7db94d91a5986ecd32ce65943b
+git fetch --depth=1 origin 4f7bfe7f831859ab0d7e5955fda39acece29d783
 git reset --hard FETCH_HEAD
 rm -rf .git
 EOF
 
-FROM builder AS zlib
+FROM patches AS zlib
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
 git init zlib
 cd zlib
 git remote add origin https://github.com/madler/zlib.git
 git fetch --depth=1 origin e3dc0a85b7032e98380dec011bc8f2c2ee0d8fca
 git reset --hard FETCH_HEAD
+git apply ../patches/minizip/*.patch
 sed -i 's/Bool/BOOL/;s/ZLIB::ZLIBSTATIC/MINIZIP::minizipstatic/;s/ZLIB::ZLIB/MINIZIP::minizip/' \
 	contrib/minizip/minizipConfig.cmake.in
 sed -i '/DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"/s@}@}/minizip@' contrib/minizip/CMakeLists.txt
@@ -222,10 +223,11 @@ cd ..
 rm -rf zlib
 EOF
 
-FROM builder AS xz
+FROM patches AS xz
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
 git clone -b v5.8.4 --depth=1 https://github.com/tukaani-project/xz.git
 cd xz
+git apply ../patches/xz-5.8.patch
 cmake -B build .
 cmake --build build
 DESTDIR=/usr/src/xz-cache cmake --install build
@@ -235,7 +237,7 @@ EOF
 
 FROM builder AS lcms2
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-git clone -b lcms2.15 --depth=1 https://github.com/mm2/Little-CMS.git
+git clone -b lcms2.20 --depth=1 https://github.com/mm2/Little-CMS.git
 cd Little-CMS
 meson build --buildtype=plain --default-library=static
 meson compile -C build
@@ -295,11 +297,10 @@ cd ..
 rm -rf opus.tar.gz opus-1.6.1
 EOF
 
-FROM patches AS dav1d
+FROM builder AS dav1d
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-git clone -b 1.5.4 --depth=1 https://github.com/videolan/dav1d.git
+git clone -b 1.5.5 --depth=1 https://github.com/videolan/dav1d.git
 cd dav1d
-git apply ../patches/dav1d.patch
 meson build \
 	--buildtype=plain \
 	--default-library=static \
@@ -313,7 +314,7 @@ EOF
 
 FROM builder AS openh264
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-git clone -b v2.6.0 --depth=1 https://github.com/cisco/openh264.git
+git clone -b v2.7.0 --depth=1 https://github.com/cisco/openh264.git
 cd openh264
 meson build --buildtype=plain --default-library=static
 meson compile -C build
@@ -345,10 +346,11 @@ cd ..
 rm -rf libvpx
 EOF
 
-FROM builder AS webp
+FROM patches AS webp
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
 git clone -b v1.6.0 --depth=1 https://github.com/webmproject/libwebp.git
 cd libwebp
+git apply ../patches/libwebp.patch
 cmake -B build . \
 	-DWEBP_BUILD_ANIM_UTILS=OFF \
 	-DWEBP_BUILD_CWEBP=OFF \
@@ -378,14 +380,15 @@ cd ..
 rm -rf libavif
 EOF
 
-FROM builder AS jxl
+FROM patches AS jxl
 COPY --link --from=lcms2 /usr/src/lcms2-cache /
 COPY --link --from=brotli /usr/src/brotli-cache /
 COPY --link --from=highway /usr/src/highway-cache /
 
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-git clone -b v0.12.0 --depth=1 https://github.com/libjxl/libjxl.git
+git clone -b v0.13.0 --depth=1 https://github.com/libjxl/libjxl.git
 cd libjxl
+git apply ../patches/libjxl.patch
 cmake -B build . \
 	-DBUILD_SHARED_LIBS=OFF \
 	-DBUILD_TESTING=OFF \
@@ -646,7 +649,7 @@ RUN --mount=type=cache,target=/var/cache/ccache <<EOF
 git init FFmpeg
 cd FFmpeg
 git remote add origin https://github.com/FFmpeg/FFmpeg.git
-git fetch --depth=1 origin e22a4510c982b048945052bd6a503475014b7ba0
+git fetch --depth=1 origin b591b1fc0f69af869a2462963b96ef8aeeb456b6
 git reset --hard FETCH_HEAD
 find ../patches/ffmpeg -type f -name '*.patch' -print0 | sort -z | xargs -r0 git apply
 ./configure \
@@ -791,7 +794,7 @@ FROM patches AS heif
 COPY --link --from=ffmpeg /usr/src/ffmpeg-cache /
 
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-git clone -b v1.23.5 --depth=1 https://github.com/strukturag/libheif.git
+git clone -b v1.23.7 --depth=1 https://github.com/strukturag/libheif.git
 cd libheif
 git apply ../patches/libheif.patch
 cmake -B build . \
@@ -856,7 +859,7 @@ EOF
 
 FROM builder AS openssl
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-git clone -b openssl-3.5.9 --depth=1 https://github.com/openssl/openssl.git
+git clone -b openssl-3.5.10 --depth=1 https://github.com/openssl/openssl.git
 cd openssl
 sed -i 's/$cmd $cmdflags -c -o/$cmd $cmdflags -g0 -c -o/' Configurations/unix-Makefile.tmpl
 ./config --openssldir=/etc/ssl no-shared no-tests no-dso
@@ -903,7 +906,7 @@ COPY --link --from=openssl /usr/src/openssl-cache /
 COPY --link --from=xkbcommon /usr/src/xkbcommon-cache /
 
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-QT=6.12.0
+QT=6.12.1
 git clone -b v$QT --depth=1 https://github.com/qt/qt5.git
 cd qt5
 git submodule update --init --recursive --depth=1 \
@@ -986,7 +989,7 @@ RUN --mount=type=cache,target=/var/cache/ccache <<EOF
 git init tg_owt
 cd tg_owt
 git remote add origin https://github.com/desktop-app/tg_owt.git
-git fetch --depth=1 origin a9aea5d1b0bb02a9646941906d671186e9b8bace
+git fetch --depth=1 origin 3c0cd50d09e268004a9b83702692760da415e3e4
 git reset --hard FETCH_HEAD
 git submodule update --init --recursive --depth=1
 cmake -B build . -DTG_OWT_DLOPEN_PIPEWIRE=ON
@@ -1071,13 +1074,8 @@ cd ..
 cargo new --lib --vcs none tdesktop_rust
 cd tdesktop_rust
 printf 'pub use ::tlottie;\npub use ::wallet_engine;\npub use ::tinyasr;\npub use ::tinylid;\npub use ::tmath_c;\npub use ::tmarkdown_c;\n' > src/lib.rs
-cargo add --path ../tlottie --features c-api
-cargo add --path ../wallet-engine
-cargo add --path ../tinyasr --features c-api
-cargo add --path ../tinylid --features c-api
-cargo add --path ../tmath/ffi
-cargo add --path ../tmarkdown/ffi
-cargo rustc --lib --release \
+cp ../patches/tdesktop_rust/Cargo.toml ../patches/tdesktop_rust/Cargo.lock .
+cargo rustc --locked --lib --release \
 	--crate-type staticlib --crate-type cdylib \
 	-- --print native-static-libs
 mkdir -p $DESTDIR/usr/local/lib64 $DESTDIR/usr/local/include/tlottie $DESTDIR/usr/local/include/wallet_engine $DESTDIR/usr/local/include/tinyasr $DESTDIR/usr/local/include/tinylid $DESTDIR/usr/local/include/tmath $DESTDIR/usr/local/include/tmarkdown

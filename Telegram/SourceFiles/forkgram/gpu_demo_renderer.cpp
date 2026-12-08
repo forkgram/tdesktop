@@ -169,7 +169,7 @@ void GpuDemoRenderer::releaseResources() {
 }
 
 void GpuDemoRenderer::paintFallback(
-		Painter &p,
+		QPainter &p,
 		const QRegion &clip,
 		Ui::GL::Backend backend) {
 	p.fillRect(clip.boundingRect(), QColor(40, 40, 60));

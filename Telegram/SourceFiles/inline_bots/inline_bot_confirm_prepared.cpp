@@ -22,13 +22,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/path_shift_gradient.h"
 #include "ui/layers/generic_box.h"
 #include "ui/wrap/slide_wrap.h"
-#include "ui/painter.h"
 #include "ui/vertical_list.h"
 #include "window/themes/window_theme.h"
 #include "window/section_widget.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
+
+#include <QtGui/QPainter>
 
 namespace InlineBots {
 namespace {
@@ -152,7 +153,7 @@ void PreviewWrap::resizeTo(int width) {
 }
 
 void PreviewWrap::paintEvent(QPaintEvent *e) {
-	auto p = Painter(this);
+	auto p = QPainter(this);
 
 	const auto clip = e->rect();
 	if (!clip.isEmpty()) {

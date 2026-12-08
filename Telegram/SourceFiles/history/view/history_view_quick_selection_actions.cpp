@@ -271,7 +271,7 @@ void QuickSelectionActions::paintBubble(QPainter &p) {
 }
 
 void QuickSelectionActions::paintEvent(QPaintEvent *e) {
-	Painter p(this);
+	QPainter p(this);
 
 	if (_grabbing) {
 		paintBubble(p);

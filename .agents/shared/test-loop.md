@@ -735,7 +735,16 @@ command, environment, exit-code, log, artifact and control evidence.
     directly with the variable removed from the launched environment, also when the calling shell
     exported it, so Qt and AppKit activate the client at launch as before and the report keeps the
     client's `exit_code` - for a campaign whose subject is genuine OS activation (the real-focus
-    campaigns) and for control launches. Any other `EXE` - an executable outside a bundle, or one
+    campaigns) and for control launches. Under `--activate` macOS also checks privacy (TCC)
+    permissions, such as the microphone, against the app that started `test-run` (the terminal app,
+    or the app that runs the agent), not against the Telegram bundle: macOS treats that app as the
+    client's responsible process, so the client reads, requests and uses that app's permission. A
+    background launch makes Telegram its own responsible process, so the client gets Telegram's own
+    permission. A run whose result depends on Telegram's own privacy permission, such as the
+    microphone, must use the default launch, whose report reads `launch_method: "background"`
+    (`Telegram/SourceFiles/test/docs/launch.md`;
+    `2026/12/02/keep-a-muted-voice-chat-join-from-freezing-while-the-microphone-permission-is-undecided`,
+    Run 1). Any other `EXE` - an executable outside a bundle, or one
     that is not its bundle's main executable - is launched directly with the variable set, so
     AppKit's launch activation can still activate it. After a background launch the frontmost
     application keeps its key window, the client reads `QGuiApplication::applicationState()`
@@ -979,7 +988,7 @@ command, environment, exit-code, log, artifact and control evidence.
     worktree sees it, whatever its folder or branch; a checkout outside that layout must export the
     same `AI_TDESKTOP_ROOT` to its campaign and build commands. A Windows machine's build
     reservation is the native Windows one: WSL builds on that machine wait on it through the
-    `TDESKTOP_WINDOWS_BUILD_WAIT` shim set up in `AGENTS.md` "### Build Commands", and a WSL
+    `TDESKTOP_WINDOWS_BUILD_WAIT` shim set up in `.agents/shared/wsl-checkout.md`, and a WSL
     checkout without that setup is not held (the host-load wait and trace see its build as other
     load, never as a build tool). It does not reach another machine, builds started outside the
     workflow, or a checkout whose branch predates these commands.
@@ -1110,15 +1119,15 @@ implementation or overlay verdict:
 - the same signature occurs on two launches.
 
 Before changing recovery strategies, preserve the current overlay and account and stop only the
-exact-path app. Then run the clean rebuild in `AGENTS.md` ("### Forcing a full recompile on macOS"
-under "## Troubleshooting") once, exactly as written there, its precondition and checks included.
+exact-path app. Then run the clean rebuild in `.agents/shared/macos-full-recompile.md`
+("## Procedure") once, exactly as written there, its precondition and checks included.
 It deletes only the intermediate tree `out/build`, never runs an Xcode clean, and
 rebuilds with `BUILD`. Its check before the rebuild must show that `out/build`, which holds every
 intermediate object file, is gone; its check after the rebuild must show that the rebuild
 compiled every object file and that every entry `out/Debug` held before is still present. The
 step has no accepted failure: any other result stops the recovery. Do not substitute an Xcode
-clean (`--target clean`, `--clean-first` or a Clean in the Xcode app): `AGENTS.md`
-("### Build Commands" under "## Build Configuration") explains how `--target clean` and
+clean (`--target clean`, `--clean-first` or a Clean in the Xcode app):
+`.agents/shared/macos-full-recompile.md` ("## Why never an Xcode clean") explains how `--target clean` and
 `--target Telegram --clean-first` can delete `out/Debug` with every portable folder, and why an
 exit 65 from `--target clean` does not prove that `out/Debug` survived. Never mark `out/Debug`
 deletable (`xattr -w com.apple.xcode.CreatedByBuildSystem true`, the hint in Xcode's refusal to

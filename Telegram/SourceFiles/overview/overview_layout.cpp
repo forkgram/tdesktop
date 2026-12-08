@@ -201,7 +201,7 @@ private:
 	return result;
 }
 
-void PaintSensitiveTag(Painter &p, QRect r) {
+void PaintSensitiveTag(QPainter &p, QRect r) {
 	auto text = Ui::Text::String();
 	text.setText(
 		st::semiboldTextStyle,
@@ -267,7 +267,7 @@ bool ItemBase::selectionConsumesClick(QPoint) const {
 }
 
 void ItemBase::paintCheckbox(
-		Painter &p,
+		QPainter &p,
 		QPoint position,
 		bool selected,
 		const PaintContext *context) {
@@ -277,6 +277,16 @@ void ItemBase::paintCheckbox(
 	if (_check) {
 		_check->paint(p, position, _width, selected, context->selecting);
 	}
+}
+
+void ItemBase::paintBottomRightCheckbox(
+		QPainter &p,
+		bool selected,
+		const PaintContext *context) {
+	const auto checkDelta = st::overviewCheckSkip + st::overviewCheck.size;
+	const auto checkLeft = _width - checkDelta;
+	const auto checkTop = _height - checkDelta;
+	paintCheckbox(p, { checkLeft, checkTop }, selected, context);
 }
 
 const style::RoundCheckbox &ItemBase::checkboxStyle() const {
@@ -464,7 +474,11 @@ int32 Photo::resizeGetHeight(int32 width) {
 	return _height;
 }
 
-void Photo::paint(Painter &p, const QRect &clip, TextSelection selection, const PaintContext *context) {
+void Photo::paint(
+		QPainter &p,
+		const QRect &clip,
+		TextSelection selection,
+		const PaintContext *context) {
 	const auto selected = (selection == FullSelection);
 	const auto widthChanged = (_pix.width()
 		!= (_width * style::DevicePixelRatio()));
@@ -535,10 +549,7 @@ void Photo::paint(Painter &p, const QRect &clip, TextSelection selection, const 
 		icon.paint(p, _width - icon.width(), 0, _width);
 	}
 
-	const auto checkDelta = st::overviewCheckSkip + st::overviewCheck.size;
-	const auto checkLeft = _width - checkDelta;
-	const auto checkTop = _height - checkDelta;
-	paintCheckbox(p, { checkLeft, checkTop }, selected, context);
+	paintBottomRightCheckbox(p, selected, context);
 }
 
 bool Photo::elementsAnimating() const {
@@ -735,7 +746,7 @@ int32 Video::resizeGetHeight(int32 width) {
 }
 
 void Video::paint(
-		Painter &p,
+		QPainter &p,
 		const QRect &clip,
 		TextSelection selection,
 		const PaintContext *context) {
@@ -855,7 +866,13 @@ void Video::paint(
 			p.setPen(st::msgDateImgFg);
 			icon.paint(p, statusX, statusY + (st::normalFont->height - icon.height()) / 2, _width);
 			if (showText) {
-				p.drawTextLeft(statusX + icon.width() + padding.x(), statusY, _width, text, statusW - 2 * padding.x());
+				Ui::DrawTextLeft(
+					p,
+					statusX + icon.width() + padding.x(),
+					statusY,
+					_width,
+					text,
+					statusW - 2 * padding.x());
 			}
 		}
 	}
@@ -888,10 +905,7 @@ void Video::paint(
 	}
 	p.setOpacity(1);
 
-	const auto checkDelta = st::overviewCheckSkip + st::overviewCheck.size;
-	const auto checkLeft = _width - checkDelta;
-	const auto checkTop = _height - checkDelta;
-	paintCheckbox(p, { checkLeft, checkTop }, selected, context);
+	paintBottomRightCheckbox(p, selected, context);
 }
 
 bool Video::elementsAnimating() const {
@@ -1075,7 +1089,11 @@ void Voice::initDimensions() {
 	_minh = _st.songPadding.top() + _st.songThumbSize + _st.songPadding.bottom() + st::lineWidth;
 }
 
-void Voice::paint(Painter &p, const QRect &clip, TextSelection selection, const PaintContext *context) {
+void Voice::paint(
+		QPainter &p,
+		const QRect &clip,
+		TextSelection selection,
+		const PaintContext *context) {
 	ensureDataMediaCreated();
 	bool selected = (selection == FullSelection);
 	bool loaded = dataLoaded(), displayLoading = _data->displayLoading();
@@ -1184,26 +1202,43 @@ void Voice::paint(Painter &p, const QRect &clip, TextSelection selection, const 
 			Ui::Text::PaintContext{
 				.position = nameRect.topLeft(),
 				.availableWidth = namewidth,
-				.palette = &p.textPalette(),
-				.paused = p.inactive()
-					|| (context && context->paused),
+				.paused = context && context->paused,
 				.pausedEmoji = On(PowerSaving::kEmojiChat),
 				.elisionLines = 1,
 			});
 	}
 
-	if (clip.intersects(style::rtlrect(nameleft, statustop, namewidth, st::normalFont->height, _width))) {
+	const auto statusRect = style::rtlrect(
+		nameleft,
+		statustop,
+		namewidth,
+		st::normalFont->height,
+		_width);
+	if (clip.intersects(statusRect)) {
 		p.setFont(st::normalFont);
 		p.setPen(selected ? st::mediaInFgSelected : st::mediaInFg);
 		int32 unreadx = nameleft;
 		if (_status.size() == Ui::FileStatusSizeLoaded || _status.size() == Ui::FileStatusSizeReady) {
-			p.setTextPalette(selected ? st::mediaInPaletteSelected : st::mediaInPalette);
-			_details.drawLeftElided(p, nameleft, statustop, namewidth, _width);
-			p.restoreTextPalette();
+			_details.draw(
+				p,
+				{
+					.position = statusRect.topLeft(),
+					.availableWidth = namewidth,
+					.palette = selected
+						? &st::mediaInPaletteSelected
+						: &st::mediaInPalette,
+					.elisionLines = 1,
+				});
 			unreadx += _details.maxWidth();
 		} else {
 			int32 statusw = st::normalFont->width(_status.text());
-			p.drawTextLeft(nameleft, statustop, _width, _status.text(), statusw);
+			Ui::DrawTextLeft(
+				p,
+				nameleft,
+				statustop,
+				_width,
+				_status.text(),
+				statusw);
 			unreadx += statusw;
 		}
 		auto captionLeft = unreadx + st::mediaUnreadSkip;
@@ -1491,7 +1526,11 @@ void Document::initDimensions() {
 	}
 }
 
-void Document::paint(Painter &p, const QRect &clip, TextSelection selection, const PaintContext *context) {
+void Document::paint(
+		QPainter &p,
+		const QRect &clip,
+		TextSelection selection,
+		const PaintContext *context) {
 	ensureDataMediaCreated();
 
 	const auto selected = (selection == FullSelection);
@@ -1535,7 +1574,9 @@ void Document::paint(Painter &p, const QRect &clip, TextSelection selection, con
 					st::songCoverOverlayFg,
 					_dataMedia,
 					inner,
-					selected);
+					selected
+						? &st::defaultTextPalette.selectOverlay
+						: nullptr);
 			if (!coverDrawn) {
 				if (selected) {
 					p.setBrush(st::msgFileInBgSelected);
@@ -1669,14 +1710,14 @@ void Document::paint(Painter &p, const QRect &clip, TextSelection selection, con
 	if (clip.intersects(style::rtlrect(nameleft, statustop, availwidth, st::normalFont->height, _width))) {
 		p.setFont(st::normalFont);
 		p.setPen((isSong && selected) ? st::mediaInFgSelected : st::mediaInFg);
-		p.drawTextLeft(nameleft, statustop, _width, _status.text());
+		Ui::DrawTextLeft(p, nameleft, statustop, _width, _status.text());
 	}
 	if (datetop >= 0 && clip.intersects(style::rtlrect(nameleft, datetop, _datew, st::normalFont->height, _width))) {
 		p.setFont((_msgl && ClickHandler::showAsActive(_msgl))
 			? st::normalFont->underline()
 			: st::normalFont);
 		p.setPen(st::mediaInFg);
-		p.drawTextLeft(nameleft, datetop, _width, _date, _datew);
+		Ui::DrawTextLeft(p, nameleft, datetop, _width, _date, _datew);
 	}
 
 	const auto checkDelta = (isSong ? _st.songThumbSize : _st.fileThumbSize)
@@ -1701,7 +1742,7 @@ bool Document::elementsAnimating() const {
 }
 
 void Document::paintThumbnail(
-		Painter &p,
+		QPainter &p,
 		QRect rthumb,
 		bool wthumb,
 		bool withExt) {
@@ -1769,7 +1810,7 @@ QImage Document::dragPreviewImage() {
 	result.setDevicePixelRatio(ratio);
 	result.fill(Qt::transparent);
 
-	auto p = Painter(&result);
+	auto p = QPainter(&result);
 	auto hq = PainterHighQualityEnabler(p);
 	paintThumbnail(
 		p,
@@ -2376,7 +2417,11 @@ int32 Link::resizeGetHeight(int32 width) {
 	return _height;
 }
 
-void Link::paint(Painter &p, const QRect &clip, TextSelection selection, const PaintContext *context) {
+void Link::paint(
+		QPainter &p,
+		const QRect &clip,
+		TextSelection selection,
+		const PaintContext *context) {
 	auto selected = (selection == FullSelection);
 
 	const auto pixLeft = 0;
@@ -2406,7 +2451,12 @@ void Link::paint(Painter &p, const QRect &clip, TextSelection selection, const P
 				std::min(w, _titlew),
 				st::semiboldFont->height,
 				_width))) {
-			p.drawTextLeft(left, top, _width, (w < _titlew) ? st::semiboldFont->elided(_title, w) : _title);
+			Ui::DrawTextLeft(
+				p,
+				left,
+				top,
+				_width,
+				(w < _titlew) ? st::semiboldFont->elided(_title, w) : _title);
 		}
 		top += st::semiboldFont->height;
 	}
@@ -2510,7 +2560,7 @@ void Link::validateThumbnail() {
 		const auto size = QSize(st::linksPhotoSize, st::linksPhotoSize);
 		_thumbnail = QPixmap(size * style::DevicePixelRatio());
 		_thumbnail.fill(Qt::transparent);
-		auto p = Painter(&_thumbnail);
+		auto p = QPainter(&_thumbnail);
 		const auto index = _letter.isEmpty()
 			? 0
 			: (_letter[0].unicode() % 4);
@@ -2800,7 +2850,7 @@ void Gif::prepareThumbnail(QSize size, QSize frame) {
 }
 
 void Gif::paint(
-		Painter &p,
+		QPainter &p,
 		const QRect &clip,
 		TextSelection selection,
 		const PaintContext *context) {

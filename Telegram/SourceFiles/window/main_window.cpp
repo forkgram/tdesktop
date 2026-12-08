@@ -581,6 +581,9 @@ void MainWindow::updateIsActive() {
 	const auto isActive = computeIsActive();
 	if (_isActive != isActive) {
 		_isActive = isActive;
+		if (const auto controller = sessionController()) {
+			controller->notifyGifPauseLevelChanged();
+		}
 	}
 }
 
