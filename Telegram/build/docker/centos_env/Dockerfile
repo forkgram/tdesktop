@@ -195,8 +195,10 @@ RUN <<EOF
 git init patches
 cd patches
 git remote add origin https://github.com/desktop-app/patches.git
-git fetch --depth=1 origin 4f7bfe7f831859ab0d7e5955fda39acece29d783
+git fetch --depth=1 origin 9fe617ab53d7699e9f7d39c6f6f4104b1b48e50b
 git reset --hard FETCH_HEAD
+git fetch --depth=1 origin 9750a8774dc61e734a665b9679d80efc82ee1294
+git checkout FETCH_HEAD -- qtbase_6.12.1/0005-fix-race-in-windows-timers.patch
 rm -rf .git
 EOF
 
@@ -223,11 +225,10 @@ cd ..
 rm -rf zlib
 EOF
 
-FROM patches AS xz
+FROM builder AS xz
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-git clone -b v5.8.4 --depth=1 https://github.com/tukaani-project/xz.git
+git clone -b v5.8.5 --depth=1 https://github.com/tukaani-project/xz.git
 cd xz
-git apply ../patches/xz-5.8.patch
 cmake -B build .
 cmake --build build
 DESTDIR=/usr/src/xz-cache cmake --install build
@@ -284,12 +285,13 @@ cd ..
 rm -rf mozjpeg
 EOF
 
-FROM builder AS opus
+FROM patches AS opus
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
 curl -sSL -o opus.tar.gz https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
 echo "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1  opus.tar.gz" | sha256sum -c -
 tar -xzf opus.tar.gz
 cd opus-1.6.1
+find ../patches/opus -type f -name '*.patch' -print0 | sort -z | xargs -r0 git apply
 CFLAGS="$CFLAGS -DUSE_WEIGHTS_FILE" cmake -B build . -DOPUS_DRED=ON
 cmake --build build
 DESTDIR=/usr/src/opus-cache cmake --install build
@@ -424,7 +426,7 @@ EOF
 
 FROM builder AS xcb-proto
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-git clone -b xcb-proto-1.16.0 --depth=1 https://github.com/gitlab-freedesktop-mirrors/xcbproto.git
+git clone -b xcb-proto-1.17.0 --depth=1 https://github.com/gitlab-freedesktop-mirrors/xcbproto.git
 cd xcbproto
 ./autogen.sh
 make -j$(nproc)
@@ -437,7 +439,7 @@ FROM builder AS xcb
 COPY --link --from=xcb-proto /usr/src/xcb-proto-cache /
 
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-git clone -b libxcb-1.16.1 --depth=1 https://github.com/gitlab-freedesktop-mirrors/libxcb.git
+git clone -b libxcb-1.17.0 --depth=1 https://github.com/gitlab-freedesktop-mirrors/libxcb.git
 cd libxcb
 ./autogen.sh --enable-static --disable-shared
 make -j$(nproc)
@@ -540,13 +542,15 @@ EOF
 
 FROM builder AS xext
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-git clone -b libXext-1.3.5 --depth=1 https://github.com/gitlab-freedesktop-mirrors/libxext.git
-cd libxext
-./autogen.sh --enable-static --disable-shared
+curl -fL -o libXext-1.3.6.tar.gz https://www.x.org/releases/individual/lib/libXext-1.3.6.tar.gz
+echo "1a0ac5cd792a55d5d465ced8dbf403ed016c8e6d14380c0ea3646c4415496e3d  libXext-1.3.6.tar.gz" | sha256sum -c -
+tar -xzf libXext-1.3.6.tar.gz
+cd libXext-1.3.6
+./configure --enable-static --disable-shared
 make -j$(nproc)
 make DESTDIR=/usr/src/xext-cache install
 cd ..
-rm -rf libxext
+rm -rf libXext-1.3.6 libXext-1.3.6.tar.gz
 EOF
 
 FROM builder AS xtst
@@ -662,6 +666,7 @@ find ../patches/ffmpeg -type f -name '*.patch' -print0 | sort -z | xargs -r0 git
 	--disable-network \
 	--disable-autodetect \
 	--disable-everything \
+	--disable-iamf \
 {%- if MINSIZE %}
 	--enable-small \
 {%- endif %}
@@ -938,8 +943,10 @@ EOF
 
 FROM builder AS boost
 RUN --mount=type=cache,target=/var/cache/ccache <<EOF
-curl -sSL https://archives.boost.io/release/1.90.0/source/boost_1_90_0.tar.gz | tar -xz
-cd boost_*
+curl -fL -o boost_1_92_0.tar.gz https://archives.boost.io/release/1.92.0/source/boost_1_92_0.tar.gz
+echo "c4a3b310ddd2472416e091067166b0713be97c63f38c212c484ada022fd296ce  boost_1_92_0.tar.gz" | sha256sum -c -
+tar -xf boost_1_92_0.tar.gz
+cd boost_1_92_0
 ./bootstrap.sh --prefix=/usr/src/boost-cache/usr/local --with-libraries=regex
 ./b2 release link=static cflags="$CFLAGS" cxxflags="$CXXFLAGS" linkflags="$LDFLAGS" -j$(nproc) install
 cd ..
@@ -989,7 +996,7 @@ RUN --mount=type=cache,target=/var/cache/ccache <<EOF
 git init tg_owt
 cd tg_owt
 git remote add origin https://github.com/desktop-app/tg_owt.git
-git fetch --depth=1 origin 3c0cd50d09e268004a9b83702692760da415e3e4
+git fetch --depth=1 origin b0f60203a4348eb4062346a18276170a499f9234
 git reset --hard FETCH_HEAD
 git submodule update --init --recursive --depth=1
 cmake -B build . -DTG_OWT_DLOPEN_PIPEWIRE=ON

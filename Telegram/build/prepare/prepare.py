@@ -530,7 +530,9 @@ if customRunCommand:
 stage('patches', """
     git clone https://github.com/desktop-app/patches.git
     cd patches
-    git checkout 4f7bfe7f831859ab0d7e5955fda39acece29d783
+    git checkout 9fe617ab53d7699e9f7d39c6f6f4104b1b48e50b
+    git fetch --depth=1 origin 9750a8774dc61e734a665b9679d80efc82ee1294
+    git checkout FETCH_HEAD -- qtbase_6.12.1/0005-fix-race-in-windows-timers.patch
 mac:
     sed -i '' "s/10.13/$MACOSX_DEPLOYMENT_TARGET/g" macos_meson_*.txt
     git clone https://github.com/desktop-app/qt6_highsierra_patches.git qt6_highsierra
@@ -800,6 +802,12 @@ mac:
 common:
     tar -xzf opus.tar.gz --strip-components=1
     cmake -E rm opus.tar.gz
+depends:patches/opus/*.patch
+win:
+    SET "GIT_CEILING_DIRECTORIES=%LIBS_DIR%"
+    for /f "delims=" %%i in ('dir /b /a-d /on ..\\patches\\opus\\*.patch') do (git apply "..\\patches\\opus\\%%i" || exit /b 1)
+mac:
+    find ../patches/opus -type f -name '*.patch' -print0 | sort -z | GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" xargs -0 git apply
 win32_win64:
     SET "CFLAGS=/DUSE_WEIGHTS_FILE"
 winarm:
@@ -1180,7 +1188,8 @@ mac:
     --disable-docs \
     --enable-vp8 \
     --enable-vp9 \
-    --enable-webm-io
+    --enable-webm-io \
+    --size-limit=4096x4096
 
     make $MAKE_THREADS_CNT
 
@@ -1232,7 +1241,7 @@ win:
 """)
 
 stage('regex', """
-    git clone -b boost-1.83.0 https://github.com/boostorg/regex.git
+    git clone -b boost-1.92.0 https://github.com/boostorg/regex.git
 """)
 
 stage('ffmpeg', """
@@ -1277,6 +1286,7 @@ mac:
         --disable-network \
         --disable-autodetect \
         --disable-everything \
+        --disable-iamf \
         --enable-protocol=file \
         --enable-libdav1d \
         --enable-libopenh264 \
@@ -1482,7 +1492,7 @@ stage('openal-soft', """
     git clone https://github.com/telegramdesktop/openal-soft.git
     cd openal-soft
 win:
-    git checkout d9dc53ab10
+    git checkout 40c0c98fe8
     cmake -B build . ^
         -D LIBTYPE:STRING=STATIC ^
         -D FORCE_STATIC_VCRT=ON ^
@@ -1652,7 +1662,7 @@ if win:
 win32_win64:
     git clone https://github.com/desktop-app/qt6_windows7_patches.git qt6_windows7
     cd qt6_windows7
-    git checkout b62c36f7ab27a325527fc7c0a3e0741628b19e24
+    git checkout 1cfa76d15e6c5851b8caab8b643e73a9b21beac6
 """)
 
 if win:
@@ -1660,7 +1670,7 @@ if win:
 win32_win64:
     git clone https://github.com/desktop-app/tg_angle.git
     cd tg_angle
-    git checkout a8b62c556e9d0674f3811192b88edfef30974328
+    git checkout efb528a712b4e0575f43c7cc5cdb21643b6da10b
     cmake -B out ^
         -DTG_ANGLE_SPECIAL_TARGET=%SPECIAL_TARGET% ^
         -DTG_ANGLE_ZLIB_INCLUDE_PATH=%LIBS_DIR%/zlib
@@ -1822,7 +1832,7 @@ win:
 stage('tg_owt', """
     git clone https://github.com/desktop-app/tg_owt.git
     cd tg_owt
-    git checkout 3c0cd50d09e268004a9b83702692760da415e3e4
+    git checkout b0f60203a4348eb4062346a18276170a499f9234
     git submodule update --init --recursive
 depends:cache_keys/opus
 win:
@@ -1832,6 +1842,7 @@ win:
     SET LIBVPX_PATH=$USED_PREFIX/include
     SET OPENH264_PATH=$USED_PREFIX/include
     SET FFMPEG_PATH=$LIBS_DIR/ffmpeg
+    SET DAV1D_PATH=$USED_PREFIX/include
     cmake -B out \
         -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded$<$<CONFIG:Debug>:Debug>" \
         -DTG_OWT_BUILD_AUDIO_BACKENDS=OFF \
@@ -1841,7 +1852,8 @@ win:
         -DTG_OWT_OPUS_INCLUDE_PATH=$OPUS_PATH \
         -DTG_OWT_LIBVPX_INCLUDE_PATH=$LIBVPX_PATH \
         -DTG_OWT_OPENH264_INCLUDE_PATH=$OPENH264_PATH \
-        -DTG_OWT_FFMPEG_INCLUDE_PATH=$FFMPEG_PATH
+        -DTG_OWT_FFMPEG_INCLUDE_PATH=$FFMPEG_PATH \
+        -DTG_OWT_DAV1D_INCLUDE_PATH=$DAV1D_PATH
     cmake --build out --config Debug
 release:
     cmake --build out --config Release
@@ -1851,6 +1863,7 @@ mac:
     LIBVPX_PATH=$USED_PREFIX/include
     OPENH264_PATH=$USED_PREFIX/include
     FFMPEG_PATH=$USED_PREFIX/include
+    DAV1D_PATH=$USED_PREFIX/include
     mkdir out
     cd out
     mkdir Debug.x86_64
@@ -1865,7 +1878,8 @@ mac:
         -DTG_OWT_OPUS_INCLUDE_PATH=$OPUS_PATH \
         -DTG_OWT_LIBVPX_INCLUDE_PATH=$LIBVPX_PATH \
         -DTG_OWT_OPENH264_INCLUDE_PATH=$OPENH264_PATH \
-        -DTG_OWT_FFMPEG_INCLUDE_PATH=$FFMPEG_PATH ../..
+        -DTG_OWT_FFMPEG_INCLUDE_PATH=$FFMPEG_PATH \
+        -DTG_OWT_DAV1D_INCLUDE_PATH=$DAV1D_PATH ../..
     cmake --build .
     cd ..
     mkdir Debug.arm64
@@ -1880,7 +1894,8 @@ mac:
         -DTG_OWT_OPUS_INCLUDE_PATH=$OPUS_PATH \
         -DTG_OWT_LIBVPX_INCLUDE_PATH=$LIBVPX_PATH \
         -DTG_OWT_OPENH264_INCLUDE_PATH=$OPENH264_PATH \
-        -DTG_OWT_FFMPEG_INCLUDE_PATH=$FFMPEG_PATH ../..
+        -DTG_OWT_FFMPEG_INCLUDE_PATH=$FFMPEG_PATH \
+        -DTG_OWT_DAV1D_INCLUDE_PATH=$DAV1D_PATH ../..
     cmake --build .
     cd ..
     mkdir Debug
@@ -1897,7 +1912,8 @@ release:
         -DTG_OWT_OPUS_INCLUDE_PATH=$OPUS_PATH \
         -DTG_OWT_LIBVPX_INCLUDE_PATH=$LIBVPX_PATH \
         -DTG_OWT_OPENH264_INCLUDE_PATH=$OPENH264_PATH \
-        -DTG_OWT_FFMPEG_INCLUDE_PATH=$FFMPEG_PATH ../..
+        -DTG_OWT_FFMPEG_INCLUDE_PATH=$FFMPEG_PATH \
+        -DTG_OWT_DAV1D_INCLUDE_PATH=$DAV1D_PATH ../..
     cmake --build .
     cd ..
     mkdir Release.arm64
@@ -1911,7 +1927,8 @@ release:
         -DTG_OWT_OPUS_INCLUDE_PATH=$OPUS_PATH \
         -DTG_OWT_LIBVPX_INCLUDE_PATH=$LIBVPX_PATH \
         -DTG_OWT_OPENH264_INCLUDE_PATH=$OPENH264_PATH \
-        -DTG_OWT_FFMPEG_INCLUDE_PATH=$FFMPEG_PATH ../..
+        -DTG_OWT_FFMPEG_INCLUDE_PATH=$FFMPEG_PATH \
+        -DTG_OWT_DAV1D_INCLUDE_PATH=$DAV1D_PATH ../..
     cmake --build .
     cd ..
     mkdir Release

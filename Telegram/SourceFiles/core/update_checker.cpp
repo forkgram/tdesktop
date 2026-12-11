@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/changelogs.h"
 #include "core/click_handler_types.h"
+#include "core/core_settings.h"
 #include "core/update_channel.h"
 #include "core/update_keys.h"
 #include "core/update_unpack.h"
@@ -58,7 +59,6 @@ extern "C" {
 #include <openssl/rsa.h>
 #include <openssl/pem.h>
 #include <openssl/bio.h>
-#include <openssl/err.h>
 } // extern "C"
 
 #ifndef Q_OS_WIN
@@ -122,6 +122,10 @@ inline auto MakeBIO(const void *buf, int len) {
 	return std::unique_ptr<BIO, BIODeleter>{
 		BIO_new_mem_buf(buf, len),
 	};
+}
+
+[[nodiscard]] bool HttpGoesAroundProxy() {
+	return IsAppLaunched() && App().settings().proxy().isMtprotoOnly();
 }
 
 class Checker : public base::has_weak_ptr {
@@ -1633,6 +1637,7 @@ private:
 	void handleFailed();
 	void handleReady();
 	void scheduleNext();
+	void proxyChanged();
 
 	bool _testing = false;
 	Action _action = Action::Waiting;
@@ -1650,6 +1655,7 @@ private:
 	bool _usingMtprotoLoader = (cAlphaVersion() != 0);
 	base::weak_ptr<Main::Session> _session;
 
+	rpl::lifetime _proxyLifetime;
 	rpl::lifetime _lifetime;
 
 };
@@ -1735,6 +1741,17 @@ void Updater::scheduleNext() {
 		Local::writeSettings();
 		start(true);
 	}
+}
+
+void Updater::proxyChanged() {
+	if (_httpImplementation.failed
+		|| !HttpGoesAroundProxy()
+		|| (_action != Action::Checking && _action != Action::Loading)) {
+		return;
+	}
+	stop();
+	cSetLastUpdateCheck(0);
+	start(false);
 }
 
 auto Updater::state() const -> State {

@@ -7,15 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include <QtCore/QByteArray>
-#include <QtCore/QSize>
-#include <QtGui/QImage>
+#import <Foundation/NSObject.h>
 
-namespace Ui {
+@class NSImageView;
 
-[[nodiscard]] int SvgPreviewBytesLimit();
-[[nodiscard]] QImage RenderSvgPreview(
-	const QByteArray &bytes,
-	QSize maxSize);
-
-} // namespace Ui
+@interface TouchBarEmojiImages : NSObject
+- (void)showByIndex:(int)index inView:(NSImageView*)view;
+@end

@@ -9,7 +9,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "apiwrap.h"
 #include "data/data_changes.h"
-#include "data/data_channel.h"
 #include "data/data_histories.h"
 #include "data/data_session.h"
 #include "dialogs/ui/dialogs_layout.h"
@@ -24,7 +23,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "mtproto/mtproto_config.h"
 #include "ui/text/text_options.h"
-#include "ui/text/text_utilities.h"
 #include "ui/painter.h"
 
 #include "styles/style_dialogs.h"
