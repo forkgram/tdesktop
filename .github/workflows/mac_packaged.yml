@@ -64,7 +64,7 @@ jobs:
       WEBRTC: "b0f60203a4348eb4062346a18276170a499f9234"
       TLOTTIE: "92df98dc209bc39b1e567ec74a8c86a0af5239de"
       WALLET_ENGINE: "e59e0d89d7ee90c388bf36e3334c5b276f396697"
-      TINYASR: "e034289132667fa8e87dd8d474a4dc59d447b2dc"
+      TINYASR: "bd8e59900de75a18ce1dc0041d6afb703a53c117"
       TINYLID: "dc720ee2289ff0cbf5959a888294be1b928ac072"
       TMATH: "07d318749f99f6fb876d94191fb816595eb32eb3"
       TMARKDOWN: "dd7cf4866be733acc1e22becc257143f4720c198"
@@ -90,7 +90,7 @@ jobs:
           libs="dav1d ffmpeg@6 jpeg-xl libavif libheif minizip openal-soft openh264 openssl opus qtbase qtimageformats qtshadertools qtsvg xz"
           brew update
           brew upgrade || true
-          brew install autoconf automake boost cmake libtool ninja pkg-config python $libs
+          brew install autoconf automake cmake libtool ninja pkg-config python $libs
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           sudo sed -i '' '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/ -g//' /opt/homebrew/share/cmake/Modules/Compiler/GNU.cmake
 

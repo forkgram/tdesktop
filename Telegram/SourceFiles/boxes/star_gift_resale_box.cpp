@@ -642,7 +642,9 @@ void AddResaleGiftsList(
 		not_null<VerticalLayout*> container,
 		Data::ResaleGiftsDescriptor descriptor,
 		const ResaleGiftsOptions &options,
-		Fn<bool(std::shared_ptr<Data::UniqueGift>)> bought,
+		Fn<bool(
+			std::shared_ptr<Data::UniqueGift>,
+			StartOnchainCraftDeposit)> bought,
 		Fn<void(int)> countChanged,
 		Fn<bool(std::shared_ptr<Data::UniqueGift>)> refused) {
 	const auto forCraft = options.filter.forCraft;
@@ -723,9 +725,11 @@ void AddResaleGiftsList(
 			});
 		if (i == end(state->data.list)) {
 			return;
-		} else if (action == Action::Transfer
-			|| !Data::UniqueGiftOnSale(*i->unique)) {
+		} else if (action == Action::Transfer || update.offSale) {
 			state->data.list.erase(i);
+			if (countChanged && state->data.count > 0) {
+				countChanged(--state->data.count);
+			}
 		}
 		state->updated.fire({});
 	}, container->lifetime());
@@ -764,12 +768,14 @@ void AddResaleGiftsList(
 						state->updated.fire({});
 					}),
 					OnchainBuyKind::Lot,
-					bought);
+					[=](StartOnchainCraftDeposit start) {
+						return bought(unique, std::move(start));
+					});
 				return;
 			}
 			const auto done = crl::guard(container, [=](bool ok) {
 				if (ok) {
-					bought(unique);
+					bought(unique, nullptr);
 				}
 			});
 			const auto to = peer->session().user();

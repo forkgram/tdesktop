@@ -39,11 +39,22 @@ namespace {
 using Documents = std::vector<std::pair<not_null<DocumentData*>, FullMsgId>>;
 using Photos = std::vector<std::pair<not_null<PhotoData*>, FullMsgId>>;
 
+template <typename List>
+[[nodiscard]] bool OriginsAvailable(const List &list) {
+	for (const auto &[media, itemId] : list) {
+		const auto item = media->owner().message(itemId);
+		if (!item || !item->computeUnavailableReason().isEmpty()) {
+			return false;
+		}
+	}
+	return true;
+}
+
 [[nodiscard]] bool Collected(
 		HistoryItem *item,
 		Documents &documents,
 		Photos &photos) {
-	if (!item) {
+	if (!item || !item->computeUnavailableReason().isEmpty()) {
 		return false;
 	} else if (item->forbidsSaving()) {
 		return true;
@@ -96,6 +107,10 @@ void AddAction(
 		const auto showToast = !shouldShowToast
 			? Fn<void(const QString &)>(nullptr)
 			: [=](const QString &lastPath) {
+				const auto controller = weak.get();
+				if (!controller) {
+					return;
+				}
 				const auto filter = [lastPath](const auto ...) {
 					File::ShowInFolder(lastPath);
 					return false;
@@ -148,9 +163,12 @@ void AddAction(
 					path);
 			};
 			auto lastPath = QString();
+			auto allSaved = true;
 			for (auto i = 0; i < views.size(); i++) {
 				lastPath = fullPath(i + 1);
-				if (views[i]->saveToFile(lastPath) && dates[i] > 0) {
+				if (!views[i]->saveToFile(lastPath)) {
+					allSaved = false;
+				} else if (dates[i] > 0) {
 					auto f = QFile(lastPath);
 					if (f.open(QIODevice::ReadWrite)) {
 						const auto when = base::unixtime::parse(dates[i]);
@@ -163,7 +181,7 @@ void AddAction(
 					}
 				}
 			}
-			if (showToast) {
+			if (showToast && allSaved) {
 				showToast(lastPath);
 			}
 		};
@@ -251,7 +269,9 @@ void AddAction(
 			callback();
 		};
 		const auto controller = weak.get();
-		if (!controller) {
+		if (!controller
+			|| !OriginsAvailable(documents)
+			|| !OriginsAvailable(photos)) {
 			return;
 		}
 		if (Core::App().settings().askDownloadPath()) {
@@ -275,7 +295,7 @@ void AddAction(
 				controller->window().widget().get(),
 				tr::lng_download_path_choose(tr::now),
 				initialPath,
-				handleFolder);
+				crl::guard(&controller->session(), handleFolder));
 		} else {
 			save(QString());
 		}

@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_cover.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "ui/text/text_entity.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/qt_object_factory.h"
 #include "ui/rect.h"
@@ -53,12 +54,12 @@ ShareTopicGrid::ShareTopicGrid(
 	Fn<Data::Thread*(not_null<PeerData*>)> selection,
 	bool list,
 	Fn<void(not_null<Data::Thread*>)> chosen,
-	Fn<void()> finished)
+	Fn<void()> closing)
 : AnimatedGrid(
 	parent,
 	list && !peer->forum() && !peer->monoforum(),
 	st::shareRowsTop,
-	std::move(finished))
+	std::move(closing))
 , _forum(base::make_weak(peer->forum()))
 , _peer(peer)
 , _monoforum(peer->monoforum())
@@ -162,8 +163,9 @@ void ShareTopicGrid::refresh() {
 		return;
 	}
 	_rows.clear();
+	const auto query = _query.trimmed();
 	const auto matches = [&](const QString &name) {
-		return name.contains(_query.trimmed(), Qt::CaseInsensitive);
+		return name.contains(query, Qt::CaseInsensitive);
 	};
 	if (_community) {
 		for (const auto &linked : _community->linkedPeers()) {
@@ -196,10 +198,13 @@ void ShareTopicGrid::refresh() {
 			&& matches(BotTopicTitle(forum))) {
 			_rows.push_back(forum->history());
 		}
+		const auto words = TextUtilities::PrepareSearchWords(query);
 		for (const auto &row : forum->topicsList()->indexed()->all()) {
 			if (const auto topic = row->topic(); topic
 				&& _allowed(topic)
-				&& matches(topic->title())) {
+				&& (matches(topic->title())
+					|| (!words.isEmpty()
+						&& Dialogs::MatchesNameWords(topic, words)))) {
 				_rows.push_back(topic);
 			}
 		}
@@ -226,7 +231,7 @@ void ShareTopicGrid::refresh() {
 }
 
 Ui::AnimatedGrid *ShareTopicGrid::childGrid() const {
-	return _nested;
+	return _nestedGrid;
 }
 
 int ShareTopicGrid::itemCount() const {
@@ -304,6 +309,9 @@ void ShareTopicGrid::choose() {
 }
 
 void ShareTopicGrid::openForum(not_null<PeerData*> peer, QPoint anchor) {
+	if (_nestedGrid) {
+		_nestedGrid->finishClose();
+	}
 	_nested = Ui::CreateChild<ShareTopicGrid>(
 		this,
 		peer,
@@ -322,12 +330,12 @@ void ShareTopicGrid::openForum(not_null<PeerData*> peer, QPoint anchor) {
 			_chosen(thread);
 		},
 		[=] {
-			_nested->deleteLater();
 			_nested = nullptr;
 			_setTitle(_peer->name());
 			_setQuery(_query);
 			_canvas->update();
 		});
+	_nestedGrid = _nested;
 	_nested->setGeometry(rect());
 	_setQuery({});
 	_nested->open([=] { return anchor; }, [=] { _canvas->update(); });

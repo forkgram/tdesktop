@@ -2973,7 +2973,10 @@ void HistoryItem::applySentMessage(const MTPDmessage &data) {
 	}
 	addToSharedMediaIndex();
 	setIsPinned(data.is_pinned());
-	addToMessagesIndex();
+	// Replacing media on an existing item does not extend loaded history.
+	if (!isLocalUpdateMedia()) {
+		addToMessagesIndex();
+	}
 	invalidateChatListEntry();
 	if (const auto period = data.vttl_period(); period && period->v > 0) {
 		applyTTL(data.vdate().v + period->v);
@@ -4788,6 +4791,8 @@ FullReplyTo HistoryItem::replyTo() const {
 			result.messageId = { replyToPeer, id };
 			result.quote = fields.quote;
 			result.quoteOffset = fields.quoteOffset;
+			result.todoItemId = fields.todoItemId;
+			result.pollOption = fields.pollOption;
 			result.richQuote = fields.richQuote;
 		}
 		if (const auto id = fields.storyId) {

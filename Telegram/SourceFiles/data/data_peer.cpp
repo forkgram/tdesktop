@@ -25,8 +25,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
 #include "data/data_histories.h"
+#include "data/data_history_messages.h"
 #include "data/data_message_reaction_id.h"
 #include "data/data_photo.h"
+#include "data/data_replies_list.h"
 #include "data/data_saved_messages.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -325,12 +327,6 @@ void PeerData::updateNameDelayed(
 	invalidateEmptyUserpic();
 
 	auto flags = UpdateFlag::None | UpdateFlag::None;
-	auto oldFirstLetters = base::flat_set<QChar>();
-	const auto nameUpdated = (_nameVersion++ > 1);
-	if (nameUpdated) {
-		oldFirstLetters = nameFirstLetters();
-		flags |= UpdateFlag::Name;
-	}
 	if (isUser()) {
 		if (asUser()->editableUsername() != newUsername) {
 			asUser()->setUsername(newUsername);
@@ -348,13 +344,43 @@ void PeerData::updateNameDelayed(
 			flags |= UpdateFlag::Username;
 		}
 	}
-	fillNames();
-	if (nameUpdated) {
-		session().changes().nameUpdated(this, std::move(oldFirstLetters));
+	if (_nameVersion > 1) {
+		refreshNameWords();
+		flags |= UpdateFlag::Name;
+	} else {
+		++_nameVersion;
+		fillNames();
 	}
 	if (flags) {
 		session().changes().peerUpdated(this, flags);
 	}
+}
+
+void PeerData::updateUsernames(
+		Data::UsernamesInfo &info,
+		const Data::Usernames &newUsernames) {
+	const auto was = info;
+	info.setUsernames(newUsernames);
+	if (info.usernames() == was.usernames()
+		&& info.editableUsername() == was.editableUsername()) {
+		return;
+	}
+	auto flags = UpdateFlag::Usernames | UpdateFlag::None;
+	if (info.username() != was.username()) {
+		flags |= UpdateFlag::Username;
+		if (_nameVersion > 1) {
+			refreshNameWords();
+			flags |= UpdateFlag::Name;
+		}
+	}
+	session().changes().peerUpdated(this, flags);
+}
+
+void PeerData::refreshNameWords() {
+	++_nameVersion;
+	auto oldFirstLetters = base::take(_nameFirstLetters);
+	fillNames();
+	session().changes().nameUpdated(this, std::move(oldFirstLetters));
 }
 
 not_null<Ui::EmptyUserpic*> PeerData::ensureEmptyUserpic() const {
@@ -776,12 +802,24 @@ bool PeerData::canEditMessagesIndefinitely() const {
 	Unexpected("Peer type in PeerData::canEditMessagesIndefinitely.");
 }
 
-bool PeerData::canExportChatHistory() const {
+bool PeerData::canExportChatHistory(const Data::ForumTopic *topic) const {
 	if (isRepliesChat() || isVerifyCodes() || !allowsForwarding()) {
 		return false;
 	} else if (const auto channel = asChannel()) {
 		if (!channel->amParticipant() && channel->invitePeekExpires()) {
 			return false;
+		} else if (!topic && channel->isForum()) {
+			return true;
+		}
+	}
+	if (topic) {
+		if (topic->creating() || input().type() != mtpc_inputPeerChannel) {
+			return false;
+		}
+		const auto last = topic->lastServerMessage();
+		if ((last && !last->isService())
+			|| topic->replies()->hasNonServiceMessage()) {
+			return true;
 		}
 	}
 	for (const auto &block : _owner->history(id)->blocks) {
@@ -789,6 +827,15 @@ bool PeerData::canExportChatHistory() const {
 			if (!message->data()->isService()) {
 				return true;
 			}
+		}
+	}
+	if (const auto messages = _owner->history(id)->maybeMessages()) {
+		const auto ordinary = [&](MsgId msgId) {
+			const auto item = _owner->message(id, msgId);
+			return item && item->isRegular() && !item->isService();
+		};
+		if (messages->anyOf(ordinary)) {
+			return true;
 		}
 	}
 	if (const auto from = migrateFrom()) {

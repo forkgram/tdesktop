@@ -272,6 +272,25 @@ rpl::producer<> StackItemSection::sectionRemoveRequests() const {
 	return _memento->removeRequests();
 }
 
+namespace {
+
+[[nodiscard]] HistoryView::ChatMemento *OrdinaryChatMemento(
+		not_null<StackItem*> item) {
+	if (item->type() != SectionStackItem) {
+		return nullptr;
+	}
+	const auto section = static_cast<StackItemSection*>(item.get());
+	const auto memento = dynamic_cast<HistoryView::ChatMemento*>(
+		section->memento());
+	return (memento
+		&& !memento->id().repliesRootId
+		&& !memento->id().sublist)
+		? memento
+		: nullptr;
+}
+
+} // namespace
+
 struct MainWidget::SettingBackground {
 	explicit SettingBackground(const Data::WallPaper &data);
 
@@ -454,6 +473,10 @@ MainWidget::MainWidget(
 	) | rpl::on_next([=] {
 		handleAdaptiveLayoutUpdate();
 	}, lifetime());
+
+	if (isPrimary()) {
+		_controller->setMainWidgetShownValue(shownValue());
+	}
 
 	if (_dialogs) {
 		_dialogs->show();
@@ -733,6 +756,10 @@ bool MainWidget::filesOrForwardDrop(
 		auto draft = Data::ForwardDraft{
 			.ids = session().data().takeMimeForwardIds(data),
 		};
+		if (draft.ids.empty()) {
+			dialogsCancelled();
+			return _controller->forwardDroppedPost(thread, data);
+		}
 		if (setForwardDraft(thread, std::move(draft))) {
 			return true;
 		}
@@ -1531,7 +1558,14 @@ void MainWidget::showHistory(
 
 	if (peerId && params.activation != anim::activation::background) {
 		Core::App().hideMediaView();
-		_controller->window().activate();
+		// firstShow() lays out the new chat window before the message jump.
+		const auto jumpOnFirstShow = !_controller->widget()->positionInited()
+			&& windowId().chat()
+			&& OptionUseNewChatView.value()
+			&& (IsServerMsgId(showAtMsgId) || IsServerMsgId(-showAtMsgId));
+		if (!jumpOnFirstShow) {
+			_controller->window().activate();
+		}
 	}
 
 	if (peerId && (OptionUseNewChatView.value() || params.fromNews)) {
@@ -1560,27 +1594,16 @@ void MainWidget::showHistory(
 			const auto sameHistoryChat = [&](StackItem *item) {
 				if (item->type() == HistoryStackItem) {
 					return (item->peer()->id == peerId);
-				} else if (item->type() == SectionStackItem) {
-					const auto section
-						= static_cast<StackItemSection*>(item);
-					const auto memento = dynamic_cast<ChatMemento*>(
-						section->memento());
-					return memento
-						&& (memento->id().history->peer->id == peerId)
-						&& !memento->id().repliesRootId
-						&& !memento->id().sublist;
 				}
-				return false;
+				const auto memento = OrdinaryChatMemento(item);
+				return memento
+					&& (memento->id().history->peer->id == peerId);
 			};
 			for (auto i = 0, s = int(_stack.size()); i != s; ++i) {
 				if (sameHistoryChat(_stack.at(i).get())) {
-					if (_stack.at(i)->type() == SectionStackItem) {
-						const auto section = static_cast<StackItemSection*>(
-							_stack.at(i).get());
-						if (const auto memento = dynamic_cast<ChatMemento*>(
-								section->memento())) {
-							replyReturns = memento->replyReturns();
-						}
+					if (const auto memento = OrdinaryChatMemento(
+							_stack.at(i).get())) {
+						replyReturns = memento->replyReturns();
 					}
 					while (int(_stack.size()) > i) {
 						ClearBotStartToken(_stack.back()->peer());
@@ -2531,6 +2554,42 @@ bool MainWidget::showBackFromStack(const SectionShow &params) {
 	if (preventsCloseSection([=] { showBackFromStack(params); }, params)) {
 		return false;
 	}
+
+	auto ownWindow = base::weak_ptr<Window::Controller>();
+	if (_dialogs
+		&& OptionUseNewChatView.value()
+		&& params.activation != anim::activation::background) {
+		while (!_stack.empty()) {
+			const auto memento = OrdinaryChatMemento(_stack.back().get());
+			if (!memento) {
+				break;
+			}
+			const auto id = memento->id();
+			const auto peer = id.history->peer;
+			if (id.history->asForum() || peer->monoforum()) {
+				break;
+			}
+			const auto window = Core::App().separateWindowFor(peer);
+			const auto content = window
+				? window->widget()->sessionContent()
+				: nullptr;
+			const auto chat = content
+				? dynamic_cast<HistoryView::ChatWidget*>(
+					content->_mainSection.data())
+				: nullptr;
+			if (!chat || chat->id() != id) {
+				break;
+			} else if (!ownWindow) {
+				ownWindow = window;
+			}
+			_stack.pop_back();
+		}
+	}
+	const auto activateOwnWindow = gsl::finally([&] {
+		if (const auto window = ownWindow.get()) {
+			window->activate();
+		}
+	});
 
 	if (_stack.empty()) {
 		if (_dialogs) {

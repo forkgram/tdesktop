@@ -2560,7 +2560,7 @@ void GenericCreditsEntryBody(
 					[](auto) {},
 					Payments::ProcessNonPanelPaymentFormFactory(
 						window,
-						finish));
+						crl::guard(session, finish)));
 			}
 		} else if (toRenew && s.expired) {
 			if (const auto window = show->resolveWindow()) {
@@ -3867,6 +3867,10 @@ void MaybeRequestBalanceIncrease(
 			show->showToast(tr::lng_credits_topup_disabled(tr::now));
 			if (const auto onstack = done) {
 				onstack(SmallBalanceResult::Blocked);
+			}
+		} else if (!show->valid()) {
+			if (const auto onstack = done) {
+				onstack(SmallBalanceResult::Cancelled);
 			}
 		} else if (show->session().premiumPossible()) {
 			const auto success = [=] {

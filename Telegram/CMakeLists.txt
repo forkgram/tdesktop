@@ -34,7 +34,6 @@ endif()
 include(cmake/lib_ffmpeg.cmake)
 include(cmake/lib_stripe.cmake)
 include(cmake/lib_tgcalls.cmake)
-include(cmake/lib_prisma.cmake)
 include(cmake/lib_fido2.cmake)
 include(cmake/lib_zxcvbn.cmake)
 include(cmake/lib_widget_renderer.cmake)
@@ -627,6 +626,8 @@ PRIVATE
     calls/calls_rate_call.h
     calls/calls_signal_bars.cpp
     calls/calls_signal_bars.h
+    calls/calls_top_bar_waves.cpp
+    calls/calls_top_bar_waves.h
     calls/calls_top_bar.cpp
     calls/calls_top_bar.h
     calls/calls_userpic.cpp
@@ -717,6 +718,8 @@ PRIVATE
     core/fork_settings.h
     core/core_settings_proxy.cpp
     core/core_settings_proxy.h
+    core/core_syntax_highlighting.cpp
+    core/core_syntax_highlighting.h
     core/crash_report_window.cpp
     core/crash_report_window.h
     core/crash_reports.cpp
@@ -1049,6 +1052,8 @@ PRIVATE
     dialogs/dialogs_search_from_controllers.h
     dialogs/dialogs_search_tags.cpp
     dialogs/dialogs_search_tags.h
+    dialogs/dialogs_selection.cpp
+    dialogs/dialogs_selection.h
     dialogs/dialogs_search_posts.cpp
     dialogs/dialogs_search_posts.h
     dialogs/dialogs_top_bar_suggestion.cpp
@@ -1206,6 +1211,8 @@ PRIVATE
     history/view/controls/history_view_voice_live_text.h
     history/view/controls/history_view_voice_record_bar.cpp
     history/view/controls/history_view_voice_record_bar.h
+    history/view/controls/history_view_voice_record_cut.cpp
+    history/view/controls/history_view_voice_record_cut.h
     history/view/controls/history_view_voice_record_keys.cpp
     history/view/controls/history_view_voice_record_keys.h
     history/view/controls/history_view_webpage_processor.cpp
@@ -1741,6 +1748,8 @@ PRIVATE
     iv/editor/iv_editor_button_box.h
     iv/editor/iv_editor_session.cpp
     iv/editor/iv_editor_session.h
+    iv/editor/iv_editor_session_draft.cpp
+    iv/editor/iv_editor_session_draft.h
     iv/iv_delegate_impl.cpp
     iv/iv_delegate_impl.h
     iv/iv_instance.cpp
@@ -1829,6 +1838,8 @@ PRIVATE
     media/stories/media_stories_delegate.h
     media/stories/media_stories_header.cpp
     media/stories/media_stories_header.h
+    media/stories/media_stories_link.cpp
+    media/stories/media_stories_link.h
     media/stories/media_stories_music.cpp
     media/stories/media_stories_music.h
     media/stories/media_stories_post.cpp
@@ -2329,6 +2340,8 @@ PRIVATE
     storage/serialize_common.h
     storage/serialize_document.cpp
     storage/serialize_document.h
+    storage/serialize_draft_replies.cpp
+    storage/serialize_draft_replies.h
     storage/serialize_peer.cpp
     storage/serialize_peer.h
     storage/storage_account.cpp
@@ -2478,6 +2491,8 @@ PRIVATE
     test/test_scenario.cpp
     test/test_secrecy_scan.cpp
     test/test_secrecy_scan.h
+    test/test_session_end.cpp
+    test/test_session_end.h
     test/test_session_gate.cpp
     test/test_session_gate.h
     test/test_style.cpp
@@ -2641,10 +2656,18 @@ PRIVATE
     ui/chat/choose_theme_controller.h
     ui/chat/sponsored_message_bar.cpp
     ui/chat/sponsored_message_bar.h
+    ui/controls/action_bar.cpp
+    ui/controls/action_bar.h
     ui/controls/compose_ai_button_factory.cpp
     ui/controls/compose_ai_button_factory.h
     ui/controls/custom_emoji_toast_icon.cpp
     ui/controls/custom_emoji_toast_icon.h
+    ui/controls/declarative_animated_layout.cpp
+    ui/controls/declarative_animated_layout.h
+    ui/controls/declarative_layout.cpp
+    ui/controls/declarative_layout.h
+    ui/controls/declarative_view.cpp
+    ui/controls/declarative_view.h
     ui/controls/emoji_button_factory.cpp
     ui/controls/emoji_button_factory.h
     ui/controls/keys_legend.cpp
@@ -2935,6 +2958,8 @@ PRIVATE
     window/window_session_controller.h
     window/window_session_controller_bot_forum.cpp
     window/window_session_controller_contact.cpp
+    window/window_session_controller_forward.cpp
+    window/window_session_controller_forward.h
     window/window_session_controller_link_info.h
     window/window_setup_email.cpp
     window/window_setup_email.h

@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "forkgram/link_replacements.h"
 #include "history/history_drag_area.h"
 #include "history/history_item.h"
+#include "history/history_item_components.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
@@ -294,6 +295,10 @@ void EditCaptionBox::StartMediaReplace(
 		return;
 	}
 	const auto show = [=](Ui::PreparedList &&list) mutable {
+		const auto item = session->data().message(itemId);
+		if (!item || !item->allowsEditMedia()) {
+			return;
+		}
 		controller->show(Box<EditCaptionBox>(
 			controller,
 			item,
@@ -852,16 +857,20 @@ void EditCaptionBox::renameCurrentFile() {
 	}
 	const auto &file = _preparedList.files.front();
 	const auto allowExtensionEdit = file.path.isEmpty();
-	_controller->show(Box(RenameFileBox, file.displayName, allowExtensionEdit, [=](
-			QString displayName) {
-		_preparedList.files.front().displayName = displayName;
-		if (const auto filePreview = dynamic_cast<Ui::AbstractSingleFilePreview*>(
-				_content.get())) {
-			filePreview->setDisplayName(displayName);
-		} else {
-			rebuildPreview();
-		}
-	}));
+	_controller->show(Box(
+		RenameFileBox,
+		file.displayName,
+		allowExtensionEdit,
+		crl::guard(this, [=](QString displayName) {
+			_preparedList.files.front().displayName = displayName;
+			if (const auto filePreview
+				= dynamic_cast<Ui::AbstractSingleFilePreview*>(
+					_content.get())) {
+				filePreview->setDisplayName(displayName);
+			} else {
+				rebuildPreview();
+			}
+		})));
 }
 
 void EditCaptionBox::setupPhotoEditorEventHandler() {
@@ -1294,7 +1303,7 @@ void EditCaptionBox::applyChanges() {
 	}
 }
 
-void EditCaptionBox::save() {
+void EditCaptionBox::save(int starsApproved) {
 	if (_saveRequestId) {
 		return;
 	}
@@ -1329,6 +1338,19 @@ void EditCaptionBox::save() {
 			_error = tr::lng_edit_media_album_error(tr::now);
 			update();
 			return;
+		}
+		options.starsApproved = starsApproved;
+		if (item->computeSuggestionActions()
+				== SuggestionActions::AcceptAndDecline) {
+			const auto checked = _sendPayment.check(
+				_controller,
+				item->history()->peer,
+				options,
+				1,
+				crl::guard(this, [=](int approved) { save(approved); }));
+			if (!checked) {
+				return;
+			}
 		}
 		auto action = Api::SendAction(item->history(), options);
 		action.replaceMediaOf = item->fullId().msg;

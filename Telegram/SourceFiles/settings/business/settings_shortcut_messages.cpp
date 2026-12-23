@@ -213,7 +213,7 @@ private:
 	bool sendExistingDocument(
 		not_null<DocumentData*> document,
 		Api::SendOptions options,
-		std::optional<MsgId> localId);
+		TextWithTags caption);
 	void sendExistingPhoto(not_null<PhotoData*> photo);
 	bool sendExistingPhoto(
 		not_null<PhotoData*> photo,
@@ -727,7 +727,10 @@ void ShortcutMessages::setupComposeControls() {
 	_composeControls->fileChosen(
 	) | rpl::on_next([=](ChatHelpers::FileChosen data) {
 		_controller->hideLayer(anim::type::normal);
-		sendExistingDocument(data.document, {}, std::nullopt);
+		sendExistingDocument(
+			data.document,
+			data.options,
+			std::move(data.caption));
 	}, lifetime());
 
 	_composeControls->photoChosen(
@@ -1222,7 +1225,7 @@ void ShortcutMessages::sendVoice(ComposeControls::VoiceToSend &&data) {
 		std::move(action));
 
 	_composeControls->cancelReplyMessage();
-	_composeControls->clearListenState();
+	_composeControls->clearListenState(data.preview);
 	finishSending();
 }
 
@@ -1514,15 +1517,14 @@ void ShortcutMessages::doSetInnerFocus() {
 bool ShortcutMessages::sendExistingDocument(
 		not_null<DocumentData*> document,
 		Api::SendOptions options,
-		std::optional<MsgId> localId) {
+		TextWithTags caption) {
 	if (showPremiumRequired()) {
 		return false;
 	}
 
-	Api::SendExistingDocument(
-		Api::MessageToSend(prepareSendAction(options)),
-		document,
-		localId);
+	auto message = Api::MessageToSend(prepareSendAction(options));
+	message.textWithTags = std::move(caption);
+	Api::SendExistingDocument(std::move(message), document);
 
 	_composeControls->clearFieldAfterStickerSend();
 	_composeControls->cancelReplyMessage();
