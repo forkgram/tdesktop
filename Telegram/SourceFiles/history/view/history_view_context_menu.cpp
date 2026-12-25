@@ -1443,7 +1443,9 @@ void AddMessageActions(
 	}
 	AddRescheduleAction(menu, request, list);
 	const auto controller = request.navigation->parentController();
-	Fork::AddReplaceMedia(menu, request.item, controller);
+	if (request.item) {
+		Fork::AddReplaceMedia(menu, request.item, controller);
+	}
 	if (request.selectedItems.size() == 2) {
 		const auto item1 = controller->session().data().message(
 			request.selectedItems[0].msgId);
