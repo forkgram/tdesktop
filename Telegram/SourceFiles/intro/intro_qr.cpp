@@ -437,6 +437,8 @@ auto QrWidget::createPasskeyLink(
 					if (result.error == Error::UnsignedBuild) {
 						showError(
 							tr::lng_settings_passkeys_unsigned_error());
+					} else if (result.error == Error::Native) {
+						showError(tr::lng_passkey_error_login());
 					}
 					return;
 				}
@@ -460,7 +462,7 @@ auto QrWidget::createPasskeyLink(
 					testServer,
 					callback);
 			} else {
-				Platform::WebAuthn::Login(loginData, callback);
+				Platform::WebAuthn::Login(this, loginData, callback);
 			}
 		};
 		if (_passkeyLoginData

@@ -89,32 +89,10 @@ version.
 
 ### Build Commands
 
-Every configure, build or compile an agent starts in this checkout, of `out/`
-or any other tree, runs the build-reservation wait on the line before it:
-`python3 .agents/skills/process-inbox/scripts/workspace.py build-wait` (with
-`python` where that is the host's Python 3). It returns at once, silently,
-when no build reservation is held on this host; otherwise it waits until the
-timing leg holding one (`.agents/shared/test-loop.md`) releases it or it
-expires, at most 20 minutes, and it always exits 0. Allow for that in a
-foreground command's timeout, or run the guarded sequence in the background.
-
-From the repository root:
-
-```bash
-python3 .agents/skills/process-inbox/scripts/workspace.py build-wait
-cmake --build out --config Debug --target Telegram
-```
-
-The result is `out/Debug/Telegram.exe` (`Telegram.app` on macOS). In a native
-Windows shell that does not support `cd`, give both lines quoted absolute
-paths: `"SOURCE_ROOT\.agents\skills\process-inbox\scripts\workspace.py"` and
-`"SOURCE_ROOT\out"`. A WSL/Linux checkout replaces the `cmake` line with the
-Linux Docker build `Telegram/build/docker/centos_env/build_debug.sh`, which
-produces `out/Debug/Telegram`. On a Windows machine the build reservation is
-the native Windows one: `build-wait` in a WSL checkout reaches it through the
-`TDESKTOP_WINDOWS_BUILD_WAIT` shim that `.agents/shared/wsl-checkout.md` sets
-up, and when that setting is missing or unusable or the shim fails, it prints
-a diagnostic and goes on.
+Build Telegram in Debug with `python3 .agents/shared/scripts/build.py`.
+Allow up to 20 minutes for the build reservation. Run
+`python3 .agents/skills/process-inbox/scripts/workspace.py build-wait`
+immediately before any direct configure, build or compile.
 
 **Low memory is not a result.** A configure, build or test run killed for
 low memory by the system or the agent host, or failing only for lack of
@@ -126,10 +104,10 @@ asks it here. Never stop or block a task over it.
 **Test changes with Debug builds.** Build Release only to measure
 performance, and only without link-time optimization: `out/CMakeCache.txt`
 must read `DESKTOP_APP_ENABLE_LTO:BOOL=OFF` before the build, and nothing may
-configure it ON. Use the same lines with `--config Release`; the app lands in
-`out/Release`. To drive it with the `-testagent` harness, follow "Release
-builds with the harness" in `Telegram/SourceFiles/test/docs/launch.md`; on
-macOS reconfigure with
+configure it ON. Run `cmake --build out --config Release --target Telegram`
+after `build-wait`. The app lands in `out/Release`. For `-testagent`, follow
+"Release builds with the harness" in `Telegram/SourceFiles/test/docs/launch.md`.
+On macOS reconfigure with
 `env -u QT cmake -S . -B out -DTDESKTOP_RELEASE_TEST_HARNESS=ON`, and switch
 it back OFF the same way when the measurement is done. A Release build never
 replaces the Debug build that proves a change compiles.
@@ -223,12 +201,8 @@ reading every helper page.
 
 ## Text File Format
 
-- In a native Windows checkout, keep project text files with CRLF line
-  endings; in a WSL/Linux checkout keep them LF-only, unless a file already
-  uses another convention.
-- Save source, header, build/config, style and localization files as UTF-8
-  without BOM. When rewriting a file for normalization, preserve its content
-  otherwise and do not introduce a BOM.
+Preserve existing line endings. Default to CRLF on native Windows
+and LF on WSL/Linux. Use UTF-8 without BOM.
 
 ## Commits
 
@@ -329,57 +303,14 @@ drift with every edit. Name the function, member, constant or type, and its
 file when that helps: `Runner::finish()` in `test_runner.cpp`, not
 `test_runner.cpp:NNN`. Quoted log or crash text stays verbatim.
 
-**Never discard a result with a cast:** `static_cast<void>(...)` and
-`(void)expr` are banned; instead of silencing `[[nodiscard]]`, fix the
-design.
-
 **Prefer `auto`** (or `const auto`, `const auto &`) to explicit types:
 `auto title = tr::lng_settings_title(tr::now);`, not `QString title = ...`.
 
-**`QString` literals** are `u"..."_q`, not `QStringLiteral("...")`.
+CMake LINUX covers all non-Windows, non-Apple platforms.
+Use if (WIN32) / elseif (APPLE) / else() for platform splits.
 
-**Trailing return types only when the normal form is too long.** Keep the
-normal form while the opening line
-`{attributes} {return-type} {class-name::}{function-name(}` fits comfortably,
-in roughly 77 characters. Only when it would be too long, or would force the
-return type onto its own line, use `auto` and put the arrow and the return
-type on the next line. Never write a one-line trailing return type
-(`auto ComputeTitle() -> QString;`) or put it after `)` on the same line.
-This applies to declarations and definitions alike.
-
-```cpp
-// BAD:
-not_null<HistoryView::Controls::ComposeAiButton*>
-HistoryView::Controls::SetupCaptionAiButton(SetupCaptionAiButtonArgs &&args);
-
-// GOOD:
-auto HistoryView::Controls::SetupCaptionAiButton(
-		SetupCaptionAiButtonArgs &&args)
--> not_null<HistoryView::Controls::ComposeAiButton*>;
-```
-
-**Platforms are Windows, macOS and all-other.** The all-other branch covers
-Linux, the BSD variants and more, and is almost always the one you want.
-Write it as `#if !defined Q_OS_WIN && !defined Q_OS_MAC` at compile time, or
-as `Platform::IsLinux()` at runtime, which despite its name means exactly
-that and not Linux alone. Never use `Q_OS_LINUX` in new code: it silently
-excludes FreeBSD and the other non-Linux Unix platforms. It is only for the
-rare path that is genuinely exactly Linux, as its existing uses in
-`core/sandbox.cpp` and `platform/linux/specific_linux.cpp` are; those stay.
-
-CMake `LINUX` is the same all-other branch:
-`cmake/validate_special_target.cmake` sets it in the final `else()` after
-checking `WIN32` and `APPLE`, so it means `NOT WIN32 AND NOT APPLE`, not
-exactly Linux. Write the three-way split as `if (WIN32)` / `elseif (APPLE)` /
-`else()`, and never add a fallback branch after `if (LINUX)`: no platforms
-remain for it.
-
-**All-other-platform GLib code uses cppgir.** For GLib, GObject and GIO,
-prefer the generated C++ bindings under `gi::repository` to the raw `g_*`,
-`g_object_*` and `g_io_*` C APIs, and give a D-Bus interface known at build
-time typed bindings generated by `generate_dbus` instead of handwritten
-`GDBusProxy` calls or stringly typed method and signal names. Read
-`.agents/shared/glib-dbus.md` before writing either.
+Before writing GLib, GObject, GIO or D-Bus code, read
+`.agents/shared/glib-dbus.md`.
 
 ## API Usage
 
@@ -391,20 +322,7 @@ refresh it with the `update-scheme` skill, and move the `layerN` branches
 onto a new base, and the project branches with them, with the `update-layer`
 skill (`.agents/skills/<name>/SKILL.md`).
 
-```cpp
-api().request(MTPnamespace_MethodName(
-	MTP_flags(flags),
-	MTP_inputPeer(peer),
-	MTP_string(text),
-	MTP_vector<MTPMessageEntity>()
-)).done([=](const MTPResponseType &result) {
-	result.match([&](const MTPDuser &data) {
-		// data.vfirst_name().v
-	}, [&](const MTPDuserEmpty &data) {
-	});
-}).fail([=](const MTP::Error &error) {
-}).send();
-```
+Follow existing request patterns in `Telegram/SourceFiles/api/`.
 
 - A result with a single constructor is read through `result.data()`. Instead
   of `.match()` you can check `result.type() == mtpc_user` and then call
@@ -418,173 +336,69 @@ api().request(MTPnamespace_MethodName(
 
 ### API Request Callback Lifetime
 
-`api().request(...)` callbacks are owned by the session, not by whatever
-created them: a `.done()` / `.fail()` handler lives as long as the session,
-so one that captured a widget, a box, a controller or other shorter-lived
-state still runs after that state is gone. A plain `[=]` capture warns about
-nothing, which makes this one of the easiest use-after-frees to write here.
-Capturing only plain values or session-owned objects is fine; when anything
-captured can die before the session does, pick one of three:
+Session-owned API callbacks can outlive captured objects.
+For captures that may die before the session, choose one of
+the following three lifetime strategies.
 
 1. **Guard the callback with `crl::guard`** when the server must see the
    request and only the local reaction is optional. The request is always
    sent; the handler is skipped once the context is gone:
-   `.done(crl::guard(this, [=](const MTPResult &result) { ... }))`. Accepted
-   guards: a raw pointer or `not_null` to any `QObject`-derived type
-   (widgets, boxes, controllers; passing `this` is the normal case) or to a
-   `base::has_weak_ptr` type; `QPointer`, `QWeakPointer`, `QSharedPointer`;
-   `base::weak_ptr`, `base::weak_qptr`; `std::weak_ptr`, `std::shared_ptr`;
-   and `base::binary_guard`.
-2. **Remember the `mtpRequestId` and cancel it** when the result stops being
-   relevant and in the destructor: keep what `.send()` returns in
-   `_requestId`, reset it with `_requestId = 0;` in the handlers, and cancel
-   with `api().request(base::take(_requestId)).cancel();`. A request
-   cancelled while still queued, or caught by a connectivity loss, is dropped
-   and may never reach the server, so never use this when the call itself has
-   to happen.
-3. **Own an `MTP::Sender`**: a member `MTP::Sender _api;` initialized as
-   `_api(&session->mtp())`, with requests sent as `_api.request(...)`. Its
-   destructor cancels everything it sent that is still in flight, under the
-   delivery caveat of (2). Use it when a request only matters while its owner
-   is alive, and prefer it to (2) unless a single request does not justify
-   the member.
+   `.done(crl::guard(this, [=](const MTPResult &result) { ... }))`.
+   See `crl::guard_traits` for supported guard types.
+2. Store the `mtpRequestId` from `.send()`, reset it in both handlers,
+   and cancel when obsolete or on destruction with
+   `api().request(base::take(_requestId)).cancel();`.
+   Never cancel requests that must reach the server.
+3. Prefer an `MTP::Sender _api` member initialized with `&session->mtp()`
+   for requests relevant only during the owner's lifetime. Its destructor
+   cancels pending requests. Use (2) for a single request when a separate
+   sender is unnecessary.
 
 ## UI Styling
 
 UI styles are defined in `.style` files, each generating a
-`styles/style_<name>.h` header whose values are read as `st::name.field`:
+`styles/style_<name>.h` header whose values are read as `st::name.field`.
+Follow existing examples in `Telegram/SourceFiles/boxes/boxes.style`.
 
-```style
-using "ui/basic.style";
-
-MyButtonStyle {
-	textPadding: margins;
-	icon: icon;
-	height: pixels;
-}
-defaultButton: MyButtonStyle {
-	textPadding: margins(10px, 15px, 10px, 15px);
-	icon: icon{{ "gui/icons/search", iconColor }};
-	height: 30px;
-}
-primaryButton: MyButtonStyle(defaultButton) {
-	icon: icon{{ "gui/icons/check", iconColor }};
-}
-```
-
-- Built-in types: `int`, `bool`, `double`, `pixels` (`10px`), `color` (a name
-  from `ui/colors.palette`), `icon`, `margins(left, top, right, bottom)`,
-  `size(width, height)`, `point(x, y)`, `align(center)` and
-  `font(14px semibold)`.
-- A multi-part icon lists its layers bottom-up:
-  `icon{ { "gui/icons/background", bgColor }, { "gui/icons/foreground", fgColor } }`.
-- Borders are typically separate fields: `border: 1px;` for the width and
-  `borderFg: defaultInputFieldBorder;` for the color.
-- **Never hardcode sizes in code.** The app supports several interface
-  scales: style `px` values are scaled at runtime, raw integers in code are
-  not. Define every margin, padding, spacing, size, coordinate or other
-  dimension in a `.style` file and use it through `st::`, as in
-  `widget->setFixedHeight(st::myWidgetHeight)`, never `setFixedHeight(48)`.
-- Animation durations do not go in `.style` files, which is a legacy
-  approach: prefer `constexpr auto kName = crl::time(N);` in an anonymous
-  namespace of the relevant `.cpp` file.
+- Multi-part icon layers are ordered bottom-up.
+- Use separate `border` and `borderFg` fields for width and color.
+- Never hardcode UI dimensions. Define them in `.style` files
+  and access them through `st::` for runtime scaling.
+- Define animation durations in the `.cpp` file's anonymous namespace
+  as `constexpr auto kName = crl::time(N);`, outside `.style` files.
 
 ## Input Method Hints
 
-A field for typed content tells the input method what it is for: call
-`setInputMethodHints` right after creating it, with the combination that
-`.agents/shared/input-method-hints.md` lists for its content (URL, e-mail,
-phone, digits, formatted numbers, Latin identifiers, secrets). Free text
-(names, titles, comments, search) gets no hints. Read that file before
-choosing a hint it does not list: some, such as `Qt::ImhDate`, do nothing.
+When creating input fields, follow `.agents/shared/input-method-hints.md`.
+Set hints immediately after creation. Free text gets none.
 
 ## Localization
 
-Strings are defined in `Telegram/Resources/langs/lang.strings`:
+Define strings in `Telegram/Resources/langs/lang.strings`.
+Follow existing examples for placeholders and plural forms.
 
-```
-"lng_settings_title" = "Settings";
-"lng_confirm_delete_item" = "Are you sure you want to delete {item_name}?";
-"lng_files_selected#one" = "{count} file selected";
-"lng_files_selected#other" = "{count} files selected";
-```
-
-```cpp
-// Immediate QString - tr::now first, then lt_tag_name, value pairs:
-auto title = tr::lng_settings_title(tr::now);
-auto text = tr::lng_confirm_delete_item(tr::now, lt_item_name, itemName);
-auto files = tr::lng_files_selected(tr::now, lt_count, count);
-
-// Reactive rpl::producer<QString> - no tr::now, producers moved in:
-auto titleProducer = tr::lng_settings_title();
-auto textProducer = tr::lng_confirm_delete_item(
-	lt_item_name,
-	std::move(itemNameProducer));
-auto filesProducer = tr::lng_files_selected(
-	lt_count,
-	countProducer | tr::to_count());
-```
+- Immediate `QString`: `tr::lng_key(tr::now, lt_tag, value)`.
+- Reactive `rpl::producer<QString>`: omit `tr::now` and pass
+  `lt_tag, std::move(producer)` pairs.
 
 - `{count}` takes an `int` in the immediate form and an
   `rpl::producer<float64>`, made with `| tr::to_count()`, in the reactive one.
-- Every plural form, `#one` included, keeps `{count}`: many languages put
-  more than 1 into their "one" category (Russian: 21, 31, ...), so a `#one`
-  phrase written for exactly 1 is wrong for them. When exactly 1 deserves
-  different wording, add a separate non-plural key and pick it in code, so
-  every language gets that special case.
-- Rich text: the `tr::` helpers work both as the **last argument**, a
-  projector that makes the result `TextWithEntities`, and as wrappers of
-  individual **placeholder values**. Always prefer them to `Ui::Text::Bold()`,
-  `Ui::Text::RichLangValue` and the like; `REVIEW.md` has the full mapping.
-  `tr::marked` converts `QString` to `TextWithEntities`; `tr::rich`
-  interprets `**bold**` / `__italic__` markup in the string; `tr::bold`,
-  `tr::italic` and `tr::underline` wrap text in that formatting; `tr::link`
-  wraps it as a clickable link; `tr::url(u"https://..."_q)` returns a
-  projection that turns text into a link to that URL, to pass to `rpl::map`
-  or directly to a `tr::lng_...` call.
-
-```cpp
-auto title = tr::lng_export_progress_title(tr::now, tr::bold);
-auto description = tr::lng_some_key(
-	tr::now,
-	lt_name,
-	tr::bold(userName),
-	tr::rich);
-auto linked = tr::lng_settings_birthday_contacts(
-	lt_link,
-	tr::lng_settings_birthday_contacts_link(tr::url(link)),
-	tr::marked);
-```
+- Keep `{count}` in every plural form, including `#one`.
+  Use a separate non-plural key for exactly 1.
+- Use `tr::` helpers for placeholder values and final projections.
+  See `REVIEW.md` for mappings. Use `tr::url(link)` for URL
+  projections and `tr::link` for clickable text.
 
 ## RPL (Reactive Programming Library)
 
 An `rpl::producer<Type, Error = rpl::no_error>` is a stream of values over
 time, and an `rpl::lifetime` owns subscriptions to it.
 
-```cpp
-std::move(counter) | rpl::on_next([=](int value) {
-}, lifetime);
-
-// Without the lifetime argument the returned lifetime MUST be stored:
-auto subscription = std::move(counter) | rpl::on_next([=](int value) {
-});
-
-// rpl::combine - the latest value of each, unpacked into the arguments:
-rpl::combine(
-	std::move(countProducer),
-	std::move(textProducer)
-) | rpl::on_next([=](int count, const QString &text) {
-}, lifetime);
-```
-
+- `rpl::combine` emits the latest values of all input producers.
 - `rpl::single(value)` emits one value; `rpl::map` and `rpl::filter`
   transform a producer; `rpl::merge(std::move(sourceA), std::move(sourceB))`
   merges producers of the same type.
-- Besides `rpl::on_next`, a pipeline starts with
-  `rpl::on_error([=](Error &&e) { ... }, lifetime)`,
-  `rpl::on_done([=] { ... }, lifetime)` or
-  `rpl::on_next_error_done(nextCb, errorCb, doneCb, lifetime)`. Pass each a
-  lifetime or store the one it returns.
+- For `rpl::on_*` and `rpl::start`, pass a lifetime or store the returned one.
 - Explicitly `std::move` producers into pipelines; use
   `rpl::duplicate(producer)` to use one more than once.
 - Combined values are unpacked into lambda arguments by `rpl::map` and
@@ -592,28 +406,9 @@ rpl::combine(
 
 ### Per-subscription state
 
-`rpl::on_next` stores the handler by value. Each emission invokes a *copy* of
-that stored handler, so a nested emit does not re-enter the running callable.
-Writes a `mutable` lambda makes to its own captures land on the copy and are
-discarded, so they never become per-subscription state.
+`rpl::on_next` invokes a fresh handler copy per emission.
+Mutations of by-value captures do not persist.
 
-```cpp
-// BAD - compiles, runs, and grew is just value > 0 every time:
-events | rpl::on_next([last = 0](int value) mutable {
-	const auto grew = (value > last);
-	last = value;
-}, lifetime);
-
-// GOOD - state lives beside the handler:
-const auto last = lifetime.make_state<int>(0);
-events | rpl::on_next([=](int value) {
-	const auto grew = (value > *last);
-	*last = value;
-}, lifetime);
-```
-
-Keep per-subscription state in `lifetime.make_state<T>()`, behind a
-`shared_ptr`, or on the object that owns the subscription. A `mutable` lambda
-that is one-shot (`rpl::take(1)`, a self-destroying subscription, a
-`crl::on_main` or `crl::async` callback, a `done` or `error` callback) is not
-this trap.
+Store persistent state in `lifetime.make_state<T>()`, a `shared_ptr`,
+or the subscription owner. One-shot callbacks, including `rpl::take(1)`,
+may safely mutate captures.

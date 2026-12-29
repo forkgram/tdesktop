@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import plistlib
+import re
 import shlex
 import shutil
 import signal
@@ -34,7 +35,9 @@ def setUpModule():
 	global ISOLATED_AI_MAIN
 	previous = {
 		key: os.environ.get(key)
-		for key in ("AI_TDESKTOP_ROOT", "TDESKTOP_WINDOWS_BUILD_WAIT")
+		for key in (
+			"AI_TDESKTOP_ROOT", "TDESKTOP_TEST_WINDOW", "TDESKTOP_WINDOWS_BUILD_WAIT",
+		)
 	}
 	root = Path(tempfile.mkdtemp(prefix="workspace-test-")).resolve()
 
@@ -50,6 +53,7 @@ def setUpModule():
 
 	unittest.addModuleCleanup(restore)
 	os.environ["AI_TDESKTOP_ROOT"] = str(root)
+	os.environ.pop("TDESKTOP_TEST_WINDOW", None)
 	os.environ.pop("TDESKTOP_WINDOWS_BUILD_WAIT", None)
 	state = workspace.build_reservation_path()
 	if root not in state.parents:
@@ -2029,8 +2033,9 @@ def write_fake_exe(path, script, windows_script):
 	return path
 
 
-def write_complete_markers_exe(path):
-	return write_fake_exe(path, (
+def write_complete_markers_exe(path, started=None):
+	start = f'echo started>"{started}"\n' if started else ""
+	return write_fake_exe(path, start + (
 		'LOG="$TDESKTOP_TEST_EVIDENCE_DIR/test_log.txt"\n'
 		'echo "TEST_STEP: open settings" >> "$LOG"\n'
 		'echo "TEST_RESULT: PASS: row painted" >> "$LOG"\n'
@@ -2038,7 +2043,7 @@ def write_complete_markers_exe(path):
 		"echo 'SCREENSHOT: \"screenshots/fake shot.png\"' >> \"$LOG\"\n"
 		'echo "TEST_COMPLETE" >> "$LOG"\n'
 		"exit 0\n"
-	), (
+	), start + (
 		'set "LOG=%TDESKTOP_TEST_EVIDENCE_DIR%\\test_log.txt"\n'
 		'echo TEST_STEP: open settings>>"%LOG%"\n'
 		'echo TEST_RESULT: PASS: row painted>>"%LOG%"\n'
@@ -2135,6 +2140,43 @@ def make_portable_root(root):
 	(golden / "tdata").mkdir(parents=True)
 	(golden / "tdata" / "key_data").write_text("golden\n", encoding="utf-8")
 	return debug
+
+
+def write_app_version(checkout, version):
+	header = checkout / "Telegram" / "SourceFiles" / "core" / "version.h"
+	header.parent.mkdir(parents=True)
+	header.write_text(
+		'constexpr auto AppFile = "Telegram"_cs;\n'
+		f"constexpr auto AppVersion = {version};\n"
+		'constexpr auto AppVersionStr = "7.5.3";\n',
+		encoding="utf-8",
+	)
+
+
+def write_key_datas(folder, version):
+	if isinstance(version, int):
+		version = b"TDF$" + version.to_bytes(4, "little") + b"local key"
+	(folder / "tdata").mkdir(parents=True, exist_ok=True)
+	(folder / "tdata" / "key_datas").write_bytes(version)
+
+
+def make_versioned_root(root, golden, live, marked=True):
+	debug = make_portable_root(root)
+	write_key_datas(debug / workspace.PORTABLE_GOLDEN, golden)
+	folder = debug / workspace.PORTABLE_LIVE
+	folder.mkdir()
+	if live is not None:
+		write_key_datas(folder, live)
+	if marked:
+		(folder / workspace.PORTABLE_MARKER).write_text("1\n", encoding="utf-8")
+	return debug
+
+
+def folder_contents(root):
+	return {
+		path.relative_to(root).as_posix(): path.read_bytes() if path.is_file() else None
+		for path in root.rglob("*")
+	}
 
 
 def plant_leftover_crash_state(live):
@@ -2260,6 +2302,9 @@ def patched_background_launch(bundle, launcher):
 	with (
 		mock.patch.object(
 			workspace, "background_launch_bundle", return_value=bundle,
+		),
+		mock.patch.object(
+			workspace, "hidden_launch_bundle", side_effect=lambda bundle: bundle,
 		),
 		mock.patch.object(workspace, "MACOS_OPEN_TOOL", str(launcher)),
 	):
@@ -2525,6 +2570,52 @@ def compile_background_client(bundle):
 		plistlib.dumps({"CFBundleExecutable": exe.name})
 	)
 	return exe
+
+
+def sign_fixture(path, *options):
+	subprocess.run(
+		["/usr/bin/codesign", "--force", "--sign", "-", *options, str(path)],
+		stderr=subprocess.PIPE,
+		check=True,
+	)
+
+
+def make_signed_bundle(debug, entitlement="com.apple.security.device.camera"):
+	bundle = debug / "Telegram.app"
+	contents = bundle / "Contents"
+	exe = compile_c_fixture(contents / "MacOS" / "Telegram", SLEEPER_SOURCE)
+	sign_fixture(compile_c_fixture(contents / "Helpers" / "Helper", SLEEPER_SOURCE))
+	(contents / "Info.plist").write_bytes(plistlib.dumps({
+		"CFBundleExecutable": exe.name,
+		"CFBundleIdentifier": "com.example.TestRunFixture",
+	}))
+	entitlements = debug / "fixture.entitlements"
+	entitlements.write_bytes(plistlib.dumps({entitlement: True}))
+	sign_fixture(bundle, "--options", "runtime", "--entitlements", str(entitlements))
+	return bundle, exe
+
+
+def signed_facts(bundle):
+	shown = subprocess.run(
+		["/usr/bin/codesign", "-dv", "--entitlements", "-", "--xml", str(bundle)],
+		stdout=subprocess.PIPE,
+		stderr=subprocess.PIPE,
+		text=True,
+		check=True,
+	)
+	return (
+		re.search(r"^Identifier=.+$", shown.stderr, re.MULTILINE)[0],
+		re.search(r" flags=(\S+)", shown.stderr)[1],
+		shown.stdout,
+	)
+
+
+def bundle_files(bundle):
+	return {
+		path.relative_to(bundle).as_posix(): (path.read_bytes(), path.stat().st_mtime_ns)
+		for path in bundle.rglob("*")
+		if path.is_file()
+	}
 
 
 def background_client_env(script, seconds, record, announced):
@@ -4465,6 +4556,31 @@ class MechanicsTest(unittest.TestCase):
 			with self.assertRaisesRegex(workspace.WorkspaceError, "unmarked"):
 				workspace.reset_broken_test_account(root)
 
+	def test_reset_without_golden_folder_keeps_live_copy(self):
+		with tempfile.TemporaryDirectory() as temporary:
+			root = Path(temporary)
+			live = root / workspace.PORTABLE_LIVE
+			golden = root / workspace.PORTABLE_GOLDEN
+			files = {
+				"tdata/key_data": b"live\n",
+				"test_fixture_obligations/pending.json": b"{}\n",
+				workspace.PORTABLE_MARKER: b"1\n",
+			}
+			for name, data in files.items():
+				path = live / name
+				path.parent.mkdir(parents=True, exist_ok=True)
+				path.write_bytes(data)
+			with self.assertRaises(workspace.WorkspaceError) as refused:
+				workspace.reset_broken_test_account(root)
+			self.assertEqual(
+				str(refused.exception),
+				f"Missing golden test account: {golden}",
+			)
+			self.assertEqual({
+				path.relative_to(live).as_posix(): path.read_bytes()
+				for path in live.rglob("*") if path.is_file()
+			}, files)
+
 	def test_test_run_reports_complete_markers(self):
 		with tempfile.TemporaryDirectory() as temporary:
 			root = Path(temporary)
@@ -4725,6 +4841,192 @@ class MechanicsTest(unittest.TestCase):
 				self.assertEqual(stdout_path.read_bytes(), b"")
 				self.assertEqual(stderr_path.read_bytes(), b"")
 				self.assertTrue((run_dir / "launcher_output.txt").is_file())
+
+	@needs_macos
+	def test_test_run_launches_a_signed_copy_without_a_dock_icon(self):
+		with tempfile.TemporaryDirectory() as temporary:
+			root = Path(temporary).resolve()
+			debug = make_portable_root(root)
+			bundle, exe = make_signed_bundle(debug)
+			copy = debug / "Telegram-test-run-hidden.app"
+			copied = copy / "Contents" / "MacOS" / "Telegram"
+			helper = Path("Contents", "Helpers", "Helper")
+			launcher = write_argv_recording_exe(root / "open")
+			original = bundle_files(bundle)
+			runs = []
+
+			def run(launched, **options):
+				run_dir = root / f"run{len(runs)}"
+				runs.append(run_dir)
+				with mock.patch.object(workspace, "MACOS_OPEN_TOOL", str(launcher)):
+					result = run_test_run(exe, run_dir, **options)
+				self.assertEqual(result["launch_method"], "background")
+				self.assertEqual(result["exe"], str(exe))
+				portable = options.get("portable_root")
+				self.assertEqual(result["portable_root"], str(portable or debug))
+				self.assertEqual(result["launched_exe"], str(
+					launched / "Contents" / "MacOS" / "Telegram"
+				))
+				argv = read_argv(run_dir)
+				self.assertEqual(argv[:5], ["-g", "-n", "-W", "-a", str(launched)])
+				self.assertEqual(argv[argv.index("-noupdate") + 1:], [
+					"-workdir", str(portable / workspace.PORTABLE_LIVE),
+				] if portable else [])
+
+			run(bundle, window="native")
+			run(bundle, env=["TDESKTOP_TEST_WINDOW=native"])
+			with mock.patch.dict(os.environ, {"TDESKTOP_TEST_WINDOW": "native"}):
+				run(bundle)
+			activated = run_test_run(exe, root / "activated", activate=True)
+			self.assertEqual(activated["launch_method"], "exec")
+			self.assertEqual(activated["launched_exe"], str(exe))
+			self.assertFalse(copy.exists())
+
+			run(copy)
+			self.assertEqual(bundle_files(bundle), original)
+			info = workspace.bundle_info(copy)
+			self.assertIs(info.pop("LSUIElement"), True)
+			info.pop(workspace.HIDDEN_COPY_SOURCE)
+			self.assertEqual(info, workspace.bundle_info(bundle))
+			self.assertEqual(signed_facts(copy), signed_facts(bundle))
+			self.assertEqual(
+				(copy / helper).read_bytes(), (bundle / helper).read_bytes(),
+			)
+			subprocess.run(
+				["/usr/bin/codesign", "--verify", "--deep", "--strict", str(copy)],
+				check=True,
+			)
+
+			made = copied.stat().st_ino
+			run(copy, window="hidden", portable_root=make_portable_root(root / "other"))
+			self.assertEqual(copied.stat().st_ino, made)
+
+			sign_fixture(compile_c_fixture(
+				bundle / helper, "int main(void) { return 7; }\n",
+			))
+			run(copy)
+			self.assertNotEqual(copied.stat().st_ino, made)
+			self.assertEqual(
+				(copy / helper).read_bytes(), (bundle / helper).read_bytes(),
+			)
+
+			(bundle / helper).chmod(0o500)
+			run(copy)
+			self.assertEqual(stat.S_IMODE((copy / helper).stat().st_mode), 0o500)
+
+			shutil.rmtree(copy)
+			subprocess.run(
+				["/usr/bin/codesign", "--remove-signature", str(bundle)], check=True,
+			)
+			run(copy)
+			self.assertEqual(signed_facts(copy)[0], "Identifier=com.example.TestRunFixture")
+
+			shutil.rmtree(copy)
+			(bundle / "Contents" / "Info.plist").write_bytes(plistlib.dumps({
+				**workspace.bundle_info(bundle), "LSUIElement": True,
+			}))
+			sign_fixture(bundle)
+			original = bundle_files(bundle)
+			run(bundle)
+			self.assertEqual(bundle_files(bundle), original)
+			self.assertFalse(copy.exists())
+
+	@needs_macos
+	def test_test_run_launches_nothing_without_a_hidden_copy(self):
+		with tempfile.TemporaryDirectory() as temporary:
+			root = Path(temporary).resolve()
+			launcher = write_argv_recording_exe(root / "open")
+			certified = write_fake_exe(
+				root / "codesign",
+				'echo "Executable=/code object is not signed at all" >&2\n'
+				'echo "Signature size=9012" >&2\n',
+				"",
+			)
+
+			def refused(name, exe, expected, tool=workspace.MACOS_CODESIGN_TOOL):
+				with (
+					self.subTest(name),
+					mock.patch.object(workspace, "MACOS_OPEN_TOOL", str(launcher)),
+					mock.patch.object(workspace, "MACOS_CODESIGN_TOOL", str(tool)),
+				):
+					with self.assertRaisesRegex(workspace.WorkspaceError, expected):
+						run_test_run(exe, root / name)
+					self.assertFalse((root / name / "argv.txt").exists())
+
+			_, sandboxed = make_signed_bundle(
+				make_portable_root(root / "store"), "com.apple.security.app-sandbox",
+			)
+			refused("sandboxed", sandboxed, "Set LSUIElement")
+			bundle, exe = make_signed_bundle(make_portable_root(root / "own"))
+			refused("certified", exe, "Set LSUIElement", certified)
+			helper = bundle / "Contents" / "Helpers" / "Helper"
+			subprocess.run(
+				["/usr/bin/codesign", "--remove-signature", str(helper)], check=True,
+			)
+			refused("unsigned helper", exe, "codesign exited with 1")
+			copy = workspace.hidden_copy_of(bundle)
+			self.assertFalse(copy.exists())
+			sign_fixture(helper)
+			self.assertEqual(workspace.hidden_launch_bundle(bundle), copy)
+			self.assertFalse(copy.with_suffix(".partial").exists())
+
+	@needs_macos
+	def test_the_hidden_copy_signs_an_unsigned_crash_handler(self):
+		with tempfile.TemporaryDirectory() as temporary:
+			bundle, _ = make_signed_bundle(Path(temporary).resolve() / "out")
+			helpers = Path("Contents", "Helpers")
+			handler = helpers / "crashpad_handler"
+			compile_c_fixture(bundle / handler, SLEEPER_SOURCE)
+			subprocess.run(
+				["/usr/bin/codesign", "--remove-signature", str(bundle / handler)],
+				check=True,
+			)
+			original = bundle_files(bundle)
+			copy = workspace.hidden_launch_bundle(bundle)
+			self.assertEqual(copy, workspace.hidden_copy_of(bundle))
+			subprocess.run(
+				["/usr/bin/codesign", "--verify", "--deep", "--strict", str(copy)],
+				check=True,
+			)
+			self.assertEqual(
+				(copy / helpers / "Helper").read_bytes(),
+				(bundle / helpers / "Helper").read_bytes(),
+			)
+			self.assertEqual(bundle_files(bundle), original)
+
+			sign_fixture(bundle / handler)
+			self.assertEqual(workspace.hidden_launch_bundle(bundle), copy)
+			self.assertEqual(
+				(copy / handler).read_bytes(), (bundle / handler).read_bytes(),
+			)
+
+	@needs_macos
+	def test_test_cleanup_ends_and_deletes_the_hidden_copy(self):
+		with tempfile.TemporaryDirectory() as temporary:
+			debug = Path(temporary).resolve() / "out"
+			bundle, exe = make_signed_bundle(debug)
+			copy = workspace.hidden_launch_bundle(bundle)
+			copy.with_suffix(".partial").mkdir()
+			(debug / "Telegram-hidden.app").mkdir()
+			sleeper = owned_process(
+				self, [str(copy / "Contents" / "MacOS" / "Telegram"), "60"],
+			)
+			kept = run_command(
+				workspace.command_test_cleanup, exe=str(exe), delete_exe=False,
+			)
+			self.assertEqual(kept["killed"], [sleeper.pid])
+			self.assertEqual(sleeper.wait(timeout=60), -signal.SIGKILL)
+			self.assertIs(kept["deleted_copy"], False)
+			self.assertTrue(copy.is_dir())
+			deleted = run_command(
+				workspace.command_test_cleanup, exe=str(exe), delete_exe=True,
+			)
+			self.assertIs(deleted["deleted_copy"], True)
+			self.assertIs(deleted["deleted_exe"], True)
+			self.assertEqual(
+				{path.name for path in debug.glob("*.*")},
+				{"Telegram.app", "Telegram-hidden.app", "fixture.entitlements"},
+			)
 
 	def test_test_run_activate_keeps_the_direct_launch_for_a_macos_bundle(self):
 		variable = workspace.LAUNCH_ACTIVATION_VARIABLE
@@ -5738,6 +6040,143 @@ class MechanicsTest(unittest.TestCase):
 			self.assertTrue(dump.is_file())
 			self.assertFalse((run_dir / "app_stdout.txt").exists())
 
+	def test_test_run_refuses_a_test_copy_a_newer_client_wrote(self):
+		with tempfile.TemporaryDirectory() as temporary:
+			root = Path(temporary).resolve()
+			debug = make_versioned_root(root, golden=7003001, live=7005004)
+			write_app_version(root, 7005003)
+			live = debug / workspace.PORTABLE_LIVE
+			plant_leftover_crash_state(live)
+			started = root / "started"
+			bundle = root / "out" / "Release" / "Telegram.app"
+			exe = write_complete_markers_exe(
+				bundle / "Contents" / "MacOS" / "Telegram", started,
+			)
+			before = folder_contents(root)
+			result = subprocess.run(
+				[
+					sys.executable, "-B", workspace.__file__, "test-run",
+					"--exe", str(exe), "--run-dir", str(live / "run"),
+					"--portable-root", str(debug),
+				],
+				stdout=subprocess.PIPE,
+				stderr=subprocess.PIPE,
+				text=True,
+			)
+			self.assertEqual(result.returncode, 1, result.stdout)
+			self.assertEqual(result.stdout, "")
+			self.assertFalse(started.exists())
+			self.assertEqual(folder_contents(root), before)
+			self.assertIn(
+				f"error: {exe} is version 7.5.3, but version 7.5.4 wrote {live}.",
+				result.stderr,
+			)
+			self.assertIn("Use a client of version 7.5.4 or newer.", result.stderr)
+			self.assertTrue(result.stderr.endswith(
+				" test-account-reset deletes the live folder and copies the golden one "
+				"again. Reset only after restoring pending fixtures "
+				"(test_fixture_obligations in the live folder) and ruling out a wallet "
+				"rotation in flight or a new key missing from the golden "
+				"test_gram_account.txt; equal live and golden files prove nothing. If in "
+				"doubt, use the newer client. Otherwise run test-account-reset with "
+				f"--exe {exe} and --portable-root {debug}\n"
+			), result.stderr)
+
+	def test_test_run_offers_no_reset_that_cannot_help(self):
+		useless = " test-account-reset does not help: it copies {golden}, which version "
+		missing = " The golden folder {golden} is missing: restore it before any run."
+		for case, golden, live, marked, writer, advice in (
+			("newer golden", 7005005, 7005004, True, "live", useless + "7.5.5 wrote."),
+			("golden to copy", 7005004, 7003001, False, "golden", useless + "7.5.4 wrote."),
+			("missing golden", None, 7005004, True, "live", missing),
+			("unread golden", b"TDF!\xff\xff\xff\x7f", 7005004, True, "live", ""),
+		):
+			with self.subTest(case), tempfile.TemporaryDirectory() as temporary:
+				root = Path(temporary).resolve()
+				write_app_version(root, 7005003)
+				exe = write_complete_markers_exe(
+					root / "out" / "release-nolto" / "Release" / "Telegram"
+				)
+				portable = make_versioned_root(
+					root / "other", golden or 7003001, live, marked,
+				)
+				folders = {
+					"golden": portable / workspace.PORTABLE_GOLDEN,
+					"live": portable / workspace.PORTABLE_LIVE,
+				}
+				if golden is None:
+					shutil.rmtree(folders["golden"])
+				before = folder_contents(root)
+				with self.assertRaises(workspace.WorkspaceError) as refused:
+					run_test_run(exe, root / "run1", portable_root=str(portable))
+				self.assertEqual(folder_contents(root), before)
+				error = str(refused.exception)
+				self.assertIn(
+					f"{exe} is version 7.5.3, but version 7.5.4 wrote {folders[writer]}.",
+					error,
+				)
+				self.assertTrue(error.endswith(
+					"Use a client of version 7.5.4 or newer." + advice.format(**folders)
+				), error)
+
+	def test_test_run_judges_the_test_copy_after_the_clients_that_can_write_it(self):
+		for writer, kills in (("account keys holder", 0), ("straggler", 1)):
+			with self.subTest(writer), tempfile.TemporaryDirectory() as temporary:
+				root = Path(temporary).resolve()
+				debug = make_versioned_root(root, golden=7003001, live=7005003)
+				write_app_version(root, 7005003)
+				live = debug / workspace.PORTABLE_LIVE
+				started = root / "started"
+				exe = write_complete_markers_exe(debug / "Telegram", started)
+				log = root / "run1" / workspace.TEST_LOG_FILE
+				log.parent.mkdir()
+				log.write_text("previous run\n", encoding="utf-8")
+
+				def turn(portable, exe):
+					if writer == "account keys holder":
+						write_key_datas(live, 7005004)
+					return contextlib.nullcontext(), None
+
+				def kill(exe):
+					write_key_datas(live, 7005004)
+					return [22]
+
+				with (
+					mock.patch.object(workspace, "account_keys_turn", side_effect=turn),
+					mock.patch.object(
+						workspace, "kill_processes_with_executable", side_effect=kill,
+					) as killed,
+					self.assertRaisesRegex(workspace.WorkspaceError, (
+						"version 7.5.4 wrote .+ --portable-root "
+						+ re.escape(str(debug)) + "$"
+					)),
+				):
+					run_test_run(exe, log.parent)
+				self.assertEqual(killed.call_count, kills)
+				self.assertFalse(started.exists())
+				self.assertEqual(log.read_text(encoding="utf-8"), "previous run\n")
+
+	def test_test_run_launches_for_a_compatible_or_unknown_client(self):
+		for case, folder, live in (
+			("equal version beside a newer golden", "out/Debug", 7005003),
+			("older version", "out/Debug", 7003001),
+			("no key_datas", "out/Debug", None),
+			("short header", "out/Debug", b"TDF$\xff\xff\x7f"),
+			("no TDF$", "out/Debug", b"TDF!\xff\xff\xff\x7f"),
+			("capture client", "out/capture_bin", 7005004),
+			("client outside a checkout", "elsewhere/Debug", 7005004),
+		):
+			with self.subTest(case), tempfile.TemporaryDirectory() as temporary:
+				root = Path(temporary).resolve()
+				portable = make_versioned_root(root, golden=7005004, live=live)
+				write_app_version(root, 7005003)
+				exe = write_complete_markers_exe(root / folder / "Telegram")
+				result = run_test_run(
+					exe, root / "run1", portable_root=str(portable),
+				)
+				self.assertEqual(result["account"], "reused-marked-live")
+				self.assertIs(result["test_complete"], True)
+
 	def test_test_run_reports_a_dump_that_could_not_be_moved(self):
 		with tempfile.TemporaryDirectory() as temporary:
 			root = Path(temporary).resolve()
@@ -6419,6 +6858,10 @@ class MechanicsTest(unittest.TestCase):
 						for entry in excluded["client_processes"]
 					}
 					self.assertEqual(result["launch_method"], "background")
+					self.assertEqual(
+						result["launched_exe"],
+						str(workspace.client_executables(exe)[1]),
+					)
 					self.assertLessEqual(
 						{marks["launcher"], client, helper["pid"]}, set(scope.seen),
 					)
@@ -13493,6 +13936,26 @@ class AccountKeysTest(unittest.TestCase):
 					workspace.account_keys_state() / "next-turn.json"
 				))
 
+	@needs_macos
+	def test_ends_a_client_left_running_from_the_hidden_copy(self):
+		bundle, exe = make_signed_bundle(make_keys_root(self.root / "own"))
+		copy = workspace.hidden_launch_bundle(bundle)
+		launcher = write_argv_recording_exe(self.root / "open")
+		sleeper = owned_process(
+			self, [str(copy / "Contents" / "MacOS" / "Telegram"), "60"],
+		)
+		with (
+			mock.patch.object(workspace, "MACOS_OPEN_TOOL", str(launcher)),
+			mock.patch.object(workspace, "ACCOUNT_KEYS_WAIT_MAX", 0.5),
+			mock.patch.object(workspace, "ACCOUNT_KEYS_POLL_INTERVAL", 0.1),
+			contextlib.redirect_stderr(io.StringIO()),
+		):
+			report = run_test_run(exe, self.root / "run")
+		self.assertIsNone(report["account_keys_wait"])
+		self.assertEqual(report["stragglers_killed"], [sleeper.pid])
+		self.assertEqual(sleeper.wait(timeout=60), -signal.SIGKILL)
+		self.assertEqual(report["verdict_hint"], "complete")
+
 	def test_names_only_clients_it_cannot_read_and_sees_macos_launches(self):
 		source = make_keys_root(self.root / "source")
 		ours = workspace.account_keys(source / workspace.PORTABLE_GOLDEN)
@@ -13503,6 +13966,8 @@ class AccountKeysTest(unittest.TestCase):
 			copy_keys_root(source, other / "side --args -testagent -noupdate"),
 		)
 		bundle = self.root / "own" / "Telegram.app"
+		exe = bundle / "Contents" / "MacOS" / "Telegram"
+		launched = workspace.client_executables(exe)[-1]
 		ambiguous = self.root / "ambiguous"
 		telegram = self.root / "bin" / "Telegram"
 		network = Path("//server/share") / workspace.PORTABLE_LIVE
@@ -13542,7 +14007,10 @@ class AccountKeysTest(unittest.TestCase):
 			process_row(474747, r"\\?\C:\Windows\system32\svchost.exe", "svchost.exe"),
 			process_row(484848, "//server/share/Telegram.exe", "Telegram"),
 			opened(494949, bundle),
+			opened(494950, workspace.app_bundle_of(launched)),
+			process_row(494951, launched, str(launched), "-testagent", "-noupdate"),
 			opened(505050, other / "Telegram.app"),
+			opened(505051, workspace.hidden_copy_of(other / "Telegram.app")),
 			opened(
 				525252, other / "Telegram.app", "/runs/capture -workdir /logs/job",
 				f" -workdir {other_live}",
@@ -13569,9 +14037,7 @@ class AccountKeysTest(unittest.TestCase):
 			mock.patch.object(workspace.os, "lstat", side_effect=lstat),
 		):
 			holders = workspace.account_keys_clients(
-				ours,
-				bundle / "Contents" / "MacOS" / "Telegram",
-				bundle.parent / workspace.PORTABLE_LIVE,
+				ours, exe, bundle.parent / workspace.PORTABLE_LIVE,
 			)
 		self.assertIn(other_live / "tdata", touched)
 		for path in touched:
@@ -13587,6 +14053,7 @@ class AccountKeysTest(unittest.TestCase):
 				(434343, "copy", UNREAD),
 				(444444, str(dotted), UNREAD),
 				(505050, str(other_live), CLIENT_KEYS),
+				(505051, str(other_live), CLIENT_KEYS),
 				(525252, str(other_live), CLIENT_KEYS),
 				(535353, str(side_live), CLIENT_KEYS),
 				(545454, str(args_live), CLIENT_KEYS),

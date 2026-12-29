@@ -56,6 +56,7 @@ class ReadMetricsTracker;
 struct PinnedId;
 struct SelectedQuote;
 class AboutView;
+class BotThreadButton;
 } // namespace HistoryView
 
 namespace HistoryView::Reactions {
@@ -278,6 +279,7 @@ public:
 	[[nodiscard]] int itemTop(const HistoryItem *item) const;
 	[[nodiscard]] int itemTop(const Element *view) const;
 	[[nodiscard]] Element *viewByItem(const HistoryItem *item) const;
+	[[nodiscard]] QRect elementViewport(not_null<const Element*> view) const;
 	bool scrollToElementLocalY(
 		not_null<const Element*> view,
 		int localTop);
@@ -641,6 +643,7 @@ private:
 	int _prependAnchorDateHeight = 0;
 
 	std::unique_ptr<HistoryView::AboutView> _aboutView;
+	std::unique_ptr<HistoryView::BotThreadButton> _botThreadButton;
 	std::unique_ptr<HistoryView::EmptyPainter> _emptyPainter;
 	std::unique_ptr<HistoryView::TranslateTracker> _translateTracker;
 	std::unique_ptr<HistoryView::ReadMetricsTracker> _readMetricsTracker;

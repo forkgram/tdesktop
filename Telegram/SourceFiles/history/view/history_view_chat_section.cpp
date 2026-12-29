@@ -53,6 +53,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_shared_media.h"
 #include "data/data_user.h"
 #include "history/admin_log/history_admin_log_section.h"
+#include "history/view/controls/history_view_agent_model.h"
 #include "history/view/controls/history_view_bottom_controls.h"
 #include "history/view/controls/history_view_compose_controls.h"
 #include "history/view/controls/history_view_compose_search.h"
@@ -61,6 +62,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/controls/history_view_suggest_options.h"
 #include "history/view/controls/history_view_top_controls.h"
 #include "history/view/history_view_about_view.h"
+#include "history/view/history_view_bot_thread_button.h"
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_draw_to_reply.h"
 #include "history/view/history_view_group_members_widget.h"
@@ -78,12 +80,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_translate_tracker.h"
 #include "history/view/history_view_visit_actions.h"
 #include "history/history.h"
-#include "history/history_drag_area.h"
-#include "history/history_inner_widget.h"
 #include "history/history_item_components.h"
 #include "history/history_item_helpers.h" // GetErrorForSending.
 #include "history/history_item_reply_markup.h"
-#include "history/history_view_pull_to_next_channel.h"
 #include "history/history_view_pull_to_next_channel.h"
 #include "history/history_view_timed_video.h"
 #include "info/profile/info_profile_values.h"
@@ -120,6 +119,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/scroll_area.h"
+#include "ui/widgets/shadow.h"
 #include "ui/rect.h"
 #include "ui/screen_reader_mode.h"
 #include "ui/ui_utility.h"
@@ -335,7 +335,7 @@ ChatWidget::ChatWidget(
 	not_null<Window::SessionController*> controller,
 	ChatViewId id)
 : Window::SectionWidget(parent, controller, id.history->peer)
-, WindowListDelegate(controller)
+, WindowListDelegate(controller, PlainMode::Supported)
 , _history(id.history)
 , _peer(_history->peer)
 , _id(id)
@@ -428,6 +428,7 @@ ChatWidget::ChatWidget(
 			= _botKeyboardHideToggleShown.value(),
 		.botCommandStartShownExtraGuard
 			= _botCommandStartExtraGuard.value(),
+		.agentChat = Controls::AgentChatStateValue(_peer),
 	}))
 , _bottom(std::make_unique<BottomControls>(
 	this,
@@ -464,12 +465,14 @@ ChatWidget::ChatWidget(
 		_scroll->updateBars();
 	}, _scroll->lifetime());
 
-	Window::ChatThemeValueFromPeer(
-		controller,
-		_peer
-	) | rpl::on_next([=](std::shared_ptr<Ui::ChatTheme> &&theme) {
+	rpl::combine(
+		Window::ChatThemeValueFromPeer(controller, _peer),
+		listBubblelessIncomingValue()
+	) | rpl::on_next([=](std::shared_ptr<Ui::ChatTheme> theme, bool) {
 		_theme = std::move(theme);
-		controller->setChatStyleTheme(_theme);
+		refreshChatStyle(_theme);
+		refreshBottomShadow();
+		update();
 	}, lifetime());
 
 	setupRoot();
@@ -535,6 +538,12 @@ ChatWidget::ChatWidget(
 		static_cast<ListDelegate*>(this)));
 	_bottom->setChannelBarVisit(_inner.data());
 	_inner->lower();
+	if (mode() == Mode::History && !_topic) {
+		BotThreadButton::TrackLastTopic(
+			_history,
+			[=] { _inner->updateSize(); },
+			_inner->lifetime());
+	}
 	_topControls = std::make_unique<TopControls>(
 		this,
 		TopControlsDescriptor{
@@ -1167,6 +1176,9 @@ void ChatWidget::orderWidgets() {
 	}
 	_topBar->raise();
 	_topBarShadow->raise();
+	if (_bottomShadow) {
+		_bottomShadow->raise();
+	}
 	if (_kbScroll) {
 		_kbScroll->raise();
 	}
@@ -1177,6 +1189,10 @@ void ChatWidget::orderWidgets() {
 	}
 	if (_chooseTheme) {
 		_chooseTheme->raise();
+	}
+	if (_attachDragAreas.document) {
+		_attachDragAreas.document->raise();
+		_attachDragAreas.photo->raise();
 	}
 }
 
@@ -1580,13 +1596,14 @@ void ChatWidget::setupComposeControls() {
 			&& (update.topic->rootId() == resolvedTopicRootId());
 	}) | rpl::to_empty);
 	auto canSendTexts = rpl::combine(
+		session().frozenValue(),
 		session().changes().peerFlagsValue(
 			_peer,
 			Data::PeerUpdate::Flag::Rights),
 		Data::CanSendAnythingValue(_peer),
 		rpl::duplicate(replyThreadChanges),
 		rpl::duplicate(topicClosedChanges)
-	) | rpl::map([=](auto, auto, auto, auto) {
+	) | rpl::map([=] {
 		const auto topic = resolvedTopic();
 		return topic
 			? Data::CanSend(topic, ChatRestriction::SendOther)
@@ -1596,7 +1613,8 @@ void ChatWidget::setupComposeControls() {
 		session().frozenValue(),
 		session().changes().peerFlagsValue(
 			_peer,
-			Data::PeerUpdate::Flag::Rights),
+			(Data::PeerUpdate::Flag::Rights
+				| Data::PeerUpdate::Flag::FullInfo)),
 		Data::CanSendAnythingValue(_peer),
 		std::move(replyThreadChanges),
 		std::move(topicClosedChanges),
@@ -1608,10 +1626,7 @@ void ChatWidget::setupComposeControls() {
 			auto,
 			auto,
 			auto) {
-		if (_bottom->isButtonActive()) {
-			return Controls::WriteRestriction();
-		}
-		if (info) {
+		if (info && !_peer->isFreezeAppealChat()) {
 			return Controls::WriteRestriction{
 				.type = Controls::WriteRestrictionType::Frozen,
 			};
@@ -1648,7 +1663,9 @@ void ChatWidget::setupComposeControls() {
 			: Data::SendError();
 		return text ? Controls::WriteRestriction{
 			.text = std::move(*text),
-			.type = Controls::WriteRestrictionType::Rights,
+			.type = (text.premiumToLift
+				? Controls::WriteRestrictionType::PremiumRequired
+				: Controls::WriteRestrictionType::Rights),
 			.boostsToLift = text.boostsToLift,
 		} : Controls::WriteRestriction();
 	});
@@ -1761,14 +1778,11 @@ void ChatWidget::setupComposeControls() {
 	_composeControls->editRequests(
 	) | rpl::on_next([=](auto data) {
 		if (const auto item = session().data().message(data.fullId)) {
-			const auto spoiler = data.spoilered;
 			edit(
 				item,
 				data.options,
 				saveEditMsgRequestId,
-				spoiler,
-				data.videoCover,
-				data.albumOrder);
+				std::move(data.media));
 		}
 	}, lifetime());
 
@@ -2043,7 +2057,7 @@ void ChatWidget::setupSwipeReplyAndBack() {
 		const auto item = _inner->lookupItemByPoint(
 			data.cursorPosition,
 			view);
-		if (!can(item)) {
+		if (IsAnchoredEphemeral(item) || !can(item)) {
 			return result;
 		}
 
@@ -2051,6 +2065,7 @@ void ChatWidget::setupSwipeReplyAndBack() {
 		const auto viewItemId = view->data()->fullId();
 		const auto itemId = item->fullId();
 		result.msgBareId = viewItemId.msg.bare;
+		result.isReply = true;
 		result.callback = [=] {
 			const auto still = show->session().data().message(viewItemId);
 			const auto view = still
@@ -2567,6 +2582,7 @@ void ChatWidget::sendVoice(const ComposeControls::VoiceToSend &data) {
 		data.duration,
 		data.video,
 		data.videoSource,
+		data.transcription,
 		std::move(action));
 
 	_composeControls->cancelReplyMessage();
@@ -2917,7 +2933,11 @@ void ChatWidget::sendTextWithTags(
 
 	const auto field = _composeControls->fieldForMention();
 	auto wasScrollBottom = std::optional<int>();
-	if (field && hasText && message.webPage.url.isEmpty()) {
+	if (field
+		&& hasText
+		&& message.webPage.url.isEmpty()
+		&& !Ui::SelectionBlocksSendingAnimation(
+			_inner->elementInSelectionMode(nullptr))) {
 		auto from = Ui::PrepareTextSending(
 			field,
 			textWithTags,
@@ -2984,9 +3004,7 @@ void ChatWidget::edit(
 		not_null<HistoryItem*> item,
 		Api::SendOptions options,
 		mtpRequestId *const saveEditMsgRequestId,
-		bool spoilered,
-		Api::VideoCoverEdit videoCover,
-		std::shared_ptr<Api::AlbumOrder> albumOrder) {
+		Api::MediaEdit mediaEdit) {
 	if (*saveEditMsgRequestId) {
 		return;
 	}
@@ -2999,7 +3017,9 @@ void ChatWidget::edit(
 	if (sending.text.isEmpty()
 		&& (webpage.removed
 			|| webpage.url.isEmpty()
-			|| !webpage.manual)
+			|| !webpage.manual
+			|| (!item->originalText().text.isEmpty()
+				&& webpage.url == Data::WebPageDraft::FromItem(item).url))
 		&& !hasMediaWithCaption) {
 		if (item->computeSuggestionActions() == SuggestionActions::None) {
 			controller()->show(Box<DeleteMessagesBox>(item));
@@ -3088,13 +3108,7 @@ void ChatWidget::edit(
 			if (const auto item = session().data().message(fullId)) {
 				auto copy = options;
 				copy.starsApproved = approved;
-				edit(
-					item,
-					copy,
-					saveEditMsgRequestId,
-					spoilered,
-					videoCover,
-					albumOrder);
+				edit(item, copy, saveEditMsgRequestId, mediaEdit);
 			}
 		};
 		const auto messagesCount = hasMediaWithCaption
@@ -3118,9 +3132,7 @@ void ChatWidget::edit(
 		options,
 		done,
 		fail,
-		spoilered,
-		videoCover,
-		albumOrder);
+		mediaEdit);
 
 	_composeControls->hidePanelsAnimated();
 	doSetInnerFocus();
@@ -3180,6 +3192,7 @@ void ChatWidget::validateSubsectionTabs() {
 		if (_subsectionTabs) {
 			_subsectionTabsLifetime.destroy();
 			_subsectionTabs = nullptr;
+			_inner->overrideChatMode(std::nullopt);
 			updateControlsGeometry();
 
 			if (const auto forum = _history->asForum()
@@ -3205,6 +3218,7 @@ void ChatWidget::validateSubsectionTabs() {
 	_subsectionTabs->removeRequests() | rpl::on_next([=] {
 		_subsectionTabsLifetime.destroy();
 		_subsectionTabs = nullptr;
+		_inner->overrideChatMode(std::nullopt);
 		updateControlsGeometry();
 	}, _subsectionTabsLifetime);
 	_subsectionTabs->layoutRequests() | rpl::on_next([=] {
@@ -4242,7 +4256,11 @@ void ChatWidget::showAtPosition(
 		};
 	}
 	if (params.fromNews) {
-		_inner->showAtPositionKept(position, params, std::move(done));
+		_inner->showAtPositionKept(
+			position,
+			params,
+			[=] { return _topControls->heightToAppear(); },
+			std::move(done));
 	} else {
 		_inner->showAtPosition(position, params, std::move(done));
 	}
@@ -4252,6 +4270,26 @@ void ChatWidget::updateAdaptiveLayout() {
 	_topBarShadow->moveToLeft(
 		controller()->adaptive().isOneColumn() ? 0 : st::lineWidth,
 		_topBar->height());
+	refreshBottomShadow();
+}
+
+void ChatWidget::refreshBottomShadow() {
+	const auto had = (_bottomShadow != nullptr);
+	if (_subsectionTabs && _subsectionTabs->bottomSkip() > 0) {
+		_bottomShadow = nullptr; // The tabs have the same line at their top.
+	} else {
+		const auto tabsLine = (_subsectionTabs
+			&& _subsectionTabs->leftSkip() > 0)
+			? st::lineWidth
+			: 0;
+		updateBottomShadow(
+			_bottomShadow,
+			this,
+			_scroll->geometry().adjusted(tabsLine, 0, 0, 0));
+	}
+	if (_bottomShadow && !had) {
+		orderWidgets();
+	}
 }
 
 Dialogs::RowDescriptor ChatWidget::activeChat() const {
@@ -4267,8 +4305,12 @@ Dialogs::RowDescriptor ChatWidget::activeChat() const {
 	return { _history, messageId };
 }
 
+bool ChatWidget::preventsLock(Fn<void()> &&continueCallback) const {
+	return _composeControls->preventsClose(std::move(continueCallback));
+}
+
 bool ChatWidget::preventsClose(Fn<void()> &&continueCallback) const {
-	if (_composeControls->preventsClose(base::duplicate(continueCallback))) {
+	if (preventsLock(base::duplicate(continueCallback))) {
 		return true;
 	} else if (!_newTopicDiscarded
 		&& _topic
@@ -4313,7 +4355,7 @@ QPixmap ChatWidget::grabForShowAnimation(const Window::SectionSlideParams &param
 	if (_supportAutocomplete) {
 		_supportAutocomplete->hide();
 	}
-	auto result = Ui::GrabWidget(this);
+	auto result = grabWithChatStyle(this, _theme);
 	if (hideTopBarShadow) {
 		_topBarShadow->show();
 	}
@@ -4961,6 +5003,7 @@ void ChatWidget::updateControlsGeometry() {
 		_inner->resizeToWidth(scrollSize.width(), _scroll->height());
 		_skipScrollEvent = false;
 	}
+	refreshBottomShadow();
 	if (!_scroll->isHidden()) {
 		if (!_inner->keepsPosition()) {
 			if (wasAtBottom) {
@@ -5035,7 +5078,7 @@ void ChatWidget::paintEvent(QPaintEvent *e) {
 	const auto aboveHeight = _topBar->height();
 	const auto bg = e->rect().intersected(
 		QRect(0, aboveHeight, width(), height() - aboveHeight));
-	SectionWidget::PaintBackground(controller(), _theme.get(), this, bg);
+	paintChatBackground(this, _theme.get(), bg);
 
 	const auto bar = suggestOptionsBarRect();
 	if (!bar.isEmpty()) {
@@ -5173,6 +5216,7 @@ void ChatWidget::showAnimatedHook(
 }
 
 void ChatWidget::showFinishedHook() {
+	applyChatStyle(_theme);
 	_topBar->setAnimatingMode(false);
 	const auto replaced = _bottom->hasOpenChatButton()
 		|| _bottom->hasAboutHiddenAuthor()
@@ -6279,13 +6323,6 @@ bool ChatWidget::lastForceReplyReplied(const FullMsgId &replyTo) const {
 		&& (_keyboard->forMsgId().msg == replyTo.msg);
 }
 
-bool ChatWidget::lastForceReplyReplied() const {
-	return _keyboard
-		&& _keyboard->forceReply()
-		&& _keyboard->forMsgId() == replyTo().messageId
-		&& (_keyboard->forMsgId() == keyboardSourceId());
-}
-
 bool ChatWidget::cancelReply(bool lastKeyboardUsed) {
 	const auto wasReply = bool(_composeControls->replyingToMessage());
 	_composeControls->cancelReplyMessage();
@@ -6530,7 +6567,7 @@ base::unique_qptr<Ui::PopupMenu> ChatWidget::listFillSenderUserpicMenu(
 		senderPeer,
 		groupPeer,
 		_composeControls->fieldForMention(),
-		searchInEntry,
+		groupPeer ? searchInEntry : Dialogs::Key(),
 		Ui::Menu::CreateAddActionCallback(menu.get()));
 	return menu->empty() ? nullptr : std::move(menu);
 }
@@ -6695,7 +6732,7 @@ void ChatWidget::setupDragArea() {
 			resolvedTopic(),
 			SendPermission::Files);
 	};
-	const auto areas = DragArea::SetupDragAreaToContainer(
+	_attachDragAreas = DragArea::SetupDragAreaToContainer(
 		this,
 		filter,
 		nullptr,
@@ -6709,9 +6746,10 @@ void ChatWidget::setupDragArea() {
 			Window::ActivateWindow(controller());
 		};
 	};
-	areas.document->setDroppedCallback(droppedCallback(false));
-	areas.photo->setDroppedCallback(droppedCallback(true));
-	areas.photo->setArchiveDroppedCallback([=](const QMimeData *data) {
+	_attachDragAreas.document->setDroppedCallback(droppedCallback(false));
+	_attachDragAreas.photo->setDroppedCallback(droppedCallback(true));
+	_attachDragAreas.photo->setArchiveDroppedCallback([=](
+			const QMimeData *data) {
 		const auto urls = Core::ReadMimeUrls(data);
 		if (!urls.isEmpty()) {
 			auto list = Ui::PreparedList();
@@ -6740,6 +6778,8 @@ void ChatWidget::setupShortcuts() {
 			_topBar->showPeerMenu();
 			return true;
 		});
+		request->check(Command::StartCall, 1)
+			&& request->handle([=] { return _topBar->startCall(); });
 		_canSendMessages
 			&& request->check(Command::ShowScheduled, 1)
 			&& request->handle([=] {
@@ -6924,7 +6964,7 @@ bool ChatWidget::searchInChatEmbedded(
 		if ((mode() != Mode::History) || (chat.history() != _history)) {
 			return false;
 		} else if (_composeSearch) {
-			_composeSearch->setQuery(query);
+			_composeSearch->setQuery(query, searchFrom);
 			_composeSearch->setInnerFocus();
 			return true;
 		}

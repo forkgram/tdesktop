@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "history/view/media/history_view_file.h"
+#include "history/view/media/history_view_video_message_shape.h"
 #include "media/streaming/media_streaming_common.h"
 
 class Image;
@@ -48,7 +49,9 @@ namespace HistoryView {
 class Photo;
 class Reply;
 class TranscribeButton;
+class VideoMessageLayout;
 class VideoMessageSeek;
+struct CompactVideoStatus;
 
 using TtlRoundPaintCallback = Fn<void(
 	QPainter&,
@@ -149,6 +152,7 @@ private:
 	};
 
 	struct Streamed;
+	struct Shaped;
 
 	void validateVideoThumbnail() const;
 	[[nodiscard]] QSize countThumbSize(int &inOutWidthMax) const;
@@ -181,6 +185,8 @@ private:
 	[[nodiscard]] bool isRoundSeekable() const;
 	[[nodiscard]] bool roundSeekShown() const;
 	[[nodiscard]] QRect roundThumbRect() const;
+	[[nodiscard]] const RoundData *videoMessageShapes() const;
+	const RoundData *validateVideoMessageShapes() const;
 	void captureRoundSeekFrame() const;
 	void startRoundSeeking();
 	void updateRoundSeeking(QRect rthumb, QPoint point);
@@ -209,7 +215,8 @@ private:
 		QPainter &p,
 		const PaintContext &context,
 		QRect rthumb,
-		bool inTTLViewer) const;
+		bool inTTLViewer,
+		const VideoMessageDrawn *drawn) const;
 
 	[[nodiscard]] bool needInfoDisplay() const;
 	[[nodiscard]] bool needCornerStatusDisplay() const;
@@ -243,9 +250,10 @@ private:
 	void updateStatusText() const;
 	[[nodiscard]] QSize sizeForAspectRatio() const;
 
-	void validateRoundingMask(QSize size) const;
+	[[nodiscard]] QRect thumbRect() const;
 
 	[[nodiscard]] bool downloadInCorner() const;
+	[[nodiscard]] CompactVideoStatus compactStatus(QRect geometry) const;
 	void drawCornerStatus(
 		QPainter &p,
 		const PaintContext &context,
@@ -266,6 +274,7 @@ private:
 	PhotoData *_videoCover = nullptr;
 	const FullStoryId _storyId;
 	std::unique_ptr<Streamed> _streamed;
+	mutable std::unique_ptr<Shaped> _shaped;
 	std::shared_ptr<::Media::Streaming::Document> _failedStream;
 	const std::unique_ptr<MediaSpoiler> _spoiler;
 	mutable std::unique_ptr<MediaSpoilerTag> _spoilerTag;
@@ -280,7 +289,7 @@ private:
 		int topAdded = 0;
 	} _ephemeral;
 	mutable QImage _thumbCache;
-	mutable QImage _roundingMask;
+	std::unique_ptr<VideoMessageLayout> _roundLayout;
 	mutable crl::time _videoPosition = 0;
 	std::shared_ptr<VoiceSeekClickHandler> _seekl;
 	std::unique_ptr<VideoMessageSeek> _roundSeek;

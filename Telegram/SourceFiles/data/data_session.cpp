@@ -338,6 +338,27 @@ void EnumerateStaticMediaPhotos(
 	}
 }
 
+[[nodiscard]] Dialogs::UnreadState VisibleBadgeState(
+		not_null<const Session*> session,
+		Dialogs::Key ignore = {}) {
+	auto result = session->chatsList()->visibleUnreadState();
+	if (ignore) {
+		const auto entry = ignore.entry();
+		if (entry->inChatList()
+			&& !entry->pendingRemoval()
+			&& !entry->pendingClear()) {
+			auto state = entry->chatListUnreadState();
+			if (entry->folder()) {
+				state.messagesMuted = state.messages;
+				state.chatsMuted = state.chats;
+				state.marksMuted = state.marks;
+			}
+			result -= state;
+		}
+	}
+	return result;
+}
+
 } // namespace
 
 Session::Session(not_null<Main::Session*> session)
@@ -407,8 +428,9 @@ Session::Session(not_null<Main::Session*> session)
 		for (const auto &[item, views] : _views) {
 			for (const auto &view : views) {
 				if (view->displayFrom() == update.peer
-					&& view->displayFromName()
-					&& view->hasBubble()) {
+					&& (view->hasPlainNameLine()
+						|| (view->displayFromName()
+							&& view->hasBubble()))) {
 					view->setPendingResize();
 					affected.push_back(base::make_weak(view.get()));
 				}
@@ -622,6 +644,7 @@ void Session::clear() {
 	cSetRecentStickers(RecentStickerPack());
 	HistoryView::Element::ClearGlobal();
 	_contactsNoChatsList.clear();
+	_pendingContactRemovals.clear();
 	_contactsList.clear();
 	for (const auto &[id, folder] : _folders) {
 		folder->clearChatsList();
@@ -1133,6 +1156,9 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 		channel->updateLevelHint(data.vlevel().value_or_empty());
 		channel->updateSubscriptionUntilDate(
 			data.vsubscription_until_date().value_or_empty());
+		if (const auto pinned = data.vpinned_msg_id()) {
+			channel->updatePinnedMsgIdHint(pinned->v);
+		}
 		if (const auto count = data.vparticipants_count()) {
 			channel->setMembersCount(count->v);
 		}
@@ -1274,6 +1300,11 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 						: Flag()))
 				: Flag::StarsPerMessageKnown);
 		channel->setFlags((channel->flags() & ~flagsMask) | flagsSet);
+		if (!minimal
+			&& hasStarsPerMessage
+			&& (channel->hasAdminRights() || channel->amCreator())) {
+			session().local().clearPeerTrustedPayForMessage(channel->id);
+		}
 		channel->setBotVerifyDetailsIcon(
 			data.vbot_verification_icon().value_or_empty());
 		if (!minimal && storiesState) {
@@ -1811,6 +1842,7 @@ void Session::deleteConversationLocally(not_null<PeerData*> peer) {
 		history->clear(peer->isChannel()
 			? History::ClearType::Unload
 			: History::ClearType::DeleteChat);
+		history->setPendingRemoval(false);
 	} else {
 		markLeft();
 	}
@@ -3668,6 +3700,9 @@ void Session::unregisterDependentMessage(
 
 void Session::registerMessageRandomId(uint64 randomId, FullMsgId itemId) {
 	_messageByRandomId.emplace(randomId, itemId);
+	if (const auto batch = _histories->collectingPaidSend(itemId.peer)) {
+		batch->track(randomId, itemId);
+	}
 }
 
 void Session::unregisterMessageRandomId(uint64 randomId) {
@@ -3751,11 +3786,11 @@ HistoryItem *Session::addNewMessage(
 }
 
 int Session::unreadBadge() const {
-	return computeUnreadBadge(_chatsList.unreadState());
+	return computeUnreadBadge(VisibleBadgeState(this));
 }
 
 int Session::unreadWithMentionsBadge() const {
-	auto state = _chatsList.unreadState();
+	auto state = VisibleBadgeState(this);
 	if (state.mentions) {
 		state.messages -= state.mentions;
 	}
@@ -3763,29 +3798,23 @@ int Session::unreadWithMentionsBadge() const {
 }
 
 bool Session::unreadBadgeMuted() const {
-	return computeUnreadBadgeMuted(_chatsList.unreadState());
+	return computeUnreadBadgeMuted(VisibleBadgeState(this));
 }
 
 bool Session::unreadWithMentionsBadgeMuted() const {
-	const auto state = _chatsList.unreadState();
+	const auto state = VisibleBadgeState(this);
 	return !state.mentions && computeUnreadBadgeMuted(state);
 }
 
 int Session::unreadBadgeIgnoreOne(Dialogs::Key key) const {
-	const auto remove = (key && key.entry()->inChatList())
-		? key.entry()->chatListUnreadState()
-		: Dialogs::UnreadState();
-	return computeUnreadBadge(_chatsList.unreadState() - remove);
+	return computeUnreadBadge(VisibleBadgeState(this, key));
 }
 
 bool Session::unreadBadgeMutedIgnoreOne(Dialogs::Key key) const {
 	if (!Core::App().settings().includeMutedCounter()) {
 		return false;
 	}
-	const auto remove = (key && key.entry()->inChatList())
-		? key.entry()->chatListUnreadState()
-		: Dialogs::UnreadState();
-	return computeUnreadBadgeMuted(_chatsList.unreadState() - remove);
+	return computeUnreadBadgeMuted(VisibleBadgeState(this, key));
 }
 
 rpl::producer<> Session::unreadBadgeChanges() const {
@@ -5765,6 +5794,28 @@ not_null<const Dialogs::MainList*> Session::chatsList(
 	return folder ? folder->chatsList() : &_chatsList;
 }
 
+bool Session::contactRemovalPending(not_null<UserData*> user) const {
+	return _pendingContactRemovals.contains(user);
+}
+
+void Session::setContactRemovalPending(
+		const std::vector<not_null<UserData*>> &users,
+		bool pending) {
+	for (const auto &user : users) {
+		if (pending) {
+			_pendingContactRemovals.emplace(user);
+		} else {
+			_pendingContactRemovals.remove(user);
+		}
+	}
+	_contactRemovalChanges.fire_copy(users);
+}
+
+auto Session::contactRemovalChanges() const
+-> rpl::producer<std::vector<not_null<UserData*>>> {
+	return _contactRemovalChanges.events();
+}
+
 not_null<Dialogs::IndexedList*> Session::contactsList() {
 	return &_contactsList;
 }
@@ -5843,9 +5894,9 @@ void Session::refreshChatListEntry(Dialogs::Key key) {
 void Session::refreshChatListUnreadOnTop() {
 	auto entries = std::vector<not_null<Dialogs::Entry*>>();
 	const auto collect = [&](not_null<Dialogs::MainList*> list) {
-		for (const auto &row : list->indexed()->all()) {
+		list->indexed()->all().forEachRow([&](not_null<Dialogs::Row*> row) {
 			entries.push_back(row->entry());
-		}
+		});
 	};
 	collect(&_chatsList);
 	if (const auto folder = folderLoaded(Data::Folder::kId)) {
@@ -5998,6 +6049,7 @@ void Session::insertCheckedServiceNotification(
 				MTPMessageReplyHeader(),
 				MTP_int(date),
 				MTP_string(sending.text),
+				MTPVector<MTPTranscriptionTimestamp>(), // transcription_timestamps
 				media,
 				MTPReplyMarkup(),
 				Api::EntitiesToMTP(&session(), sending.entities),

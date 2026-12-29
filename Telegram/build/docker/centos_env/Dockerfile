@@ -195,7 +195,7 @@ RUN <<EOF
 git init patches
 cd patches
 git remote add origin https://github.com/desktop-app/patches.git
-git fetch --depth=1 origin cd9c2782daac50d674a02c696dae4d257a1ea4b2
+git fetch --depth=1 origin 0d3c64f3fc7703e7f54379b178bf8568ba6dda77
 git reset --hard FETCH_HEAD
 git fetch --depth=1 origin 9750a8774dc61e734a665b9679d80efc82ee1294
 git checkout FETCH_HEAD -- qtbase_6.12.1/0005-fix-race-in-windows-timers.patch
@@ -994,7 +994,7 @@ RUN --mount=type=cache,target=/var/cache/ccache <<EOF
 git init tg_owt
 cd tg_owt
 git remote add origin https://github.com/desktop-app/tg_owt.git
-git fetch --depth=1 origin b0f60203a4348eb4062346a18276170a499f9234
+git fetch --depth=1 origin 6ead2b16525ec47a88c5fabce5169c5267577df7
 git reset --hard FETCH_HEAD
 git submodule update --init --recursive --depth=1
 cmake -B build . -DTG_OWT_DLOPEN_PIPEWIRE=ON

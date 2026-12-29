@@ -14,6 +14,7 @@ import subprocess
 import clones
 import cmake_model
 import cpp_text
+import harness
 import includes
 import metrics
 from report import LIMITS, file_limit
@@ -37,6 +38,7 @@ CONTROL = ('if ', 'for ', 'while ', 'switch ', 'return ', '} else')
 DECLARATION = re.compile(r'^(?!return )[\w:<>*&\[\], ]+ [*&]?~?\w+\(')
 NOT_TYPE = r'(?!(?:return|co_return|else|case|throw|new|delete|co_await|not|and|or)\b)'
 TOKEN = re.compile(r"\.?[0-9](?:[eEpP][+-]|[\w.]|'\w)*|([A-Za-z_]\w*)")
+TYPE_BEFORE = re.compile(r'(?:\[\[\w+\]\]|<>|::|[\w\s])*[*&]*')
 CODE_WORDS = frozenset('''
     auto bool break case catch char class const constexpr continue default
     delete double else enum explicit false float for friend if inline int long
@@ -323,9 +325,39 @@ def definitions(text, path=''):
     return result | {(item.name, None) for item in cpp_text.classes(text)}
 
 
-def mention_lines(text):
-    """Lines with comments blanked, numbering preserved."""
-    return [line.split('//')[0] for line in cpp_text.code_lines(text)]
+def without_comments(line):
+    """`line` without its `//` comment. A `//` inside a literal, as in a web
+    address, hides the rest of that literal and the text of the later ones,
+    but not the code after it."""
+    cut = line.find('//')
+    if cut < 0:
+        return line
+
+    def code(match):
+        literal = match[0]
+        if literal.startswith(('//', '/*')):
+            return ''
+        if match.end() <= cut:
+            return literal
+        return line[match.start():cut] + literal[-1]
+
+    return harness.NON_CODE.sub(code, line)
+
+
+def mention_line(path, line):
+    """The part of `line` that can name something: all but its `//` comment,
+    or in the language file only the key, because the rest is prose."""
+    if path != LANG_FILE:
+        return without_comments(line)
+    key = LANG_DEFINITION.match(line)
+    return f'"{key[1]}" =' if key else ''
+
+
+def mention_lines(path, text):
+    """`mention_line()` of every line, block comments blanked too, numbering
+    preserved. A text of the language file may hold a `/*`."""
+    lines = text.split('\n') if path == LANG_FILE else cpp_text.code_lines(text)
+    return [mention_line(path, line) for line in lines]
 
 
 def identifiers(text):
@@ -370,6 +402,10 @@ def defines(path, line, name, branch=False):
         return re.match(r'\s*"' + escaped + r'(?:#\w+)?"\s*=', line) is not None
     if path.endswith('.style'):
         return re.match(r'\s*' + escaped + r'\s*:', line) is not None
+    before, *after = re.split(r'\b' + escaped + r'\b', line)
+    before = cpp_text.plain_templates(before)
+    if len(after) == 1 and TYPE_BEFORE.fullmatch(before):
+        line = before + name + after[0]
     stripped = line.strip()
     if re.match(r'[,:]\s*' + escaped + r'\s*[({]', stripped):
         return not branch
@@ -401,15 +437,16 @@ def orphaned(tree, base, staged):
     for path, (minus, plus) in diff_lines(tree.repo, base, staged).items():
         before = None
         for number, line in minus:
-            names = set(identifiers(line.split('//')[0]))
+            line = mention_line(path, line)
+            names = set(identifiers(line))
             removed.update(names)
             branch = False
             if line.lstrip().startswith(':'):
-                before = before or mention_lines(base_text(tree.repo, base, path))
+                before = before or mention_lines(path, base_text(tree.repo, base, path))
                 branch = else_branch(before, number - 1)
             used |= {name for name in names if not defines(path, line, name, branch)}
         for line in plus:
-            added.update(identifiers(line.split('//')[0]))
+            added.update(identifiers(mention_line(path, line)))
     candidates = {
         name for name, count in removed.items()
         if count > added.get(name, 0) and name in used and len(name) >= 4
@@ -431,7 +468,7 @@ def orphaned(tree, base, staged):
         pattern = re.compile(r'\b' + re.escape(name) + r'\b')
         places = []
         for path in paths:
-            lines = mention_lines(tree.files[path])
+            lines = mention_lines(path, tree.files[path])
             for number, line in enumerate(lines, 1):
                 if not pattern.search(line):
                     continue
@@ -454,19 +491,135 @@ def platform_only(path):
                    for os in ('win', 'mac', 'linux')))
 
 
+TYPE_HEAD = re.compile(
+    r'(?<!// )\b(?:(?:namespace|enum|class|struct|union|using|concept)\b[^;{>]*'
+    r'|typedef\b[^;]*)')
+NAMESPACE = re.compile(
+    r'(?<!// )\bnamespace\b((?:/\*(?s:.*?)\*/|//.*|"[^"\n]*"|(?!\bnamespace\b)[^;{])*)')
+
+
+def enum_mentions(tree, gone, name, places):
+    """Counter of the `places` of a removed free function's `name` that can
+    only name an enum: where C++ takes a type and never a function, and
+    `Enum::name` when `Enum` lists it and names no namespace in the tree or
+    in `gone`, the base texts of the changed files. Words on a line with
+    `define` may be macros and prove nothing; `namespace` there refuses every
+    `Enum::name`. Lines with a literal, of a directive or closing a block
+    comment never count."""
+    name = re.escape(name)
+    texts = {}
+    for path in {path for path, _ in places if code_path(path)}:
+        text = tree.files[path]
+        lines = text.split('\n')
+        if not re.search(r'R"[^\s()\\]*\(', text):
+            texts[path] = '\n'.join(
+                '(' if re.search(r"""^\s*#|["']""", line) or '*/' in whole
+                or above.rstrip().endswith('\\') else line.rstrip()
+                for line, whole, above in zip(mention_lines(path, text), lines, [''] + lines))
+    tag = rf'\benum class {name}\b'
+    listed = (rf'\benum class (\w+)(?: : \w+)? \{{(?:[\w\s,]*,)?\s*({name})\s*'
+              r'(?:,[\w\s,]*)?\}')
+    tagged = any(re.search(tag, text) for text in texts.values())
+    enums = [(path, enum) for path in texts for enum in re.finditer(listed, texts[path])]
+    if not tagged and not enums:
+        return Counter()
+    macros, scopes = set(), set()
+    for text in gone + [text for path, text in tree.files.items() if code_path(path)]:
+        text = text.replace('\\\n', '')
+        macros.update(identifiers(' '.join(re.findall(r'\bdefine\b.*', text))))
+        scopes.update(identifiers(' '.join(NAMESPACE.findall(text))))
+    enums = [(path, enum) for path, enum in enums if enum[1] not in scopes
+             and macros.isdisjoint(['namespace'] + identifiers(enum[0]))]
+    forms = [
+        rf'(?<=;\n)[ \t]*((?:\w+::)+{name}) (\w+) = \1\(\);',
+        tag,
+        rf'\b{name}(?=::\w)',
+        rf'\b{name}(?= ([a-z_]\w*)(?:[,);]| = |\(\) const))',
+        rf'\b(?:static_cast<|using \w+ = )(?:\w+::)*{name}(?=[>;])',
+    ] if tagged and name not in macros else []
+    if enums:
+        owners = '|'.join({enum[1] for _, enum in enums})
+        forms.append(rf'(?:&[\s\w:(]*)?\b(?:{owners})::{name}\b(?![\s)]*[(<])')
+    found = {(path, enum.start(2)) for path, enum in enums}
+    for path in texts if forms else ():
+        for form in re.finditer('|'.join(forms), texts[path]):
+            if form[0][0] != '&' and macros.isdisjoint(form.groups()):
+                found |= {(path, form.start() + word.start())
+                          for word in re.finditer(rf'\b{name}\b', form[0])}
+    return Counter((path, texts[path].count('\n', 0, offset) + 1) for path, offset in found)
+
+
+MACRO = re.compile(
+    r'(?=\bdefine\b(?:[ \t\v\f]|/\*(?:(?!\*/)(?s:.))*\*/)+(\w+)'
+    r'((?:/\*(?s:.*?)\*/|[^\n])*))')
+
+
+def local_mentions(tree, gone, name, places):
+    """Places where a removed const method's name can only be a variable.
+    Every base occurrence must be a plain const declarator. Macros can rewrite
+    either form or provide an alternate spelling for a removed overload."""
+    escaped = re.escape(name)
+    word = re.compile(rf'\b{escaped}\b')
+    declarator = re.compile(
+        rf'[ \t]*\w+(?:::\w+)* (?:\w+::)*{escaped}\(\) const(?:;| \{{)')
+    proof_words = set()
+    for text in gone:
+        for line in text.splitlines():
+            count = len(word.findall(line))
+            if count:
+                if count != 1 or not declarator.fullmatch(line):
+                    return Counter()
+                proof_words.update(re.findall(r'\w+', line))
+    if not proof_words:
+        return Counter()
+
+    local = re.compile(
+        rf"""[ \t]+(?:(?:const )?auto {escaped} = [^;*/"'\\]+;"""
+        rf'|\w+(?:\.|->)\w+\((?:[\w:.]+, )*{escaped}(?:, [\w:.]+)*\);)')
+    found = {}
+    for path in {path for path, _ in places if code_path(path)}:
+        above = ''
+        for number, line in enumerate(tree.files[path].split('\n'), 1):
+            if local.fullmatch(line) and not above.rstrip().endswith('\\'):
+                found[path, number] = set(re.findall(r'\w+', line))
+            above = line
+    if not found:
+        return Counter()
+
+    macros = set()
+    for text in gone + [text for path, text in tree.files.items() if code_path(path)]:
+        spliced = re.sub(r'\\[ \t\v\f\r]*\n', '', text)
+        for macro, body in MACRO.findall(spliced):
+            if word.search(body):
+                return Counter()
+            macros.add(macro)
+    if not macros.isdisjoint(proof_words):
+        return Counter()
+    return Counter(place for place, words in found.items() if macros.isdisjoint(words))
+
+
 def stranded(tree, base, staged):
     """Functions and classes whose definitions the change removed, with every
     remaining mention in the tree, when nothing defines the name any more.
     Platform files are scanned too, so this catches what a local build misses.
     A removed method counts only mentions in platform files and in files
     naming its class, because method names repeat across unrelated classes
-    and locals."""
+    and locals. A removed method does not count `local_mentions()`, a removed
+    free function `enum_mentions()`."""
     before = set()
     after = set()
+    gone = []
+    other = set()
     for status, path in changed(tree.repo, base, staged):
         old = base_text(tree.repo, base, path)
         if old is not None:
             before |= definitions(old, path)
+            if code_path(path):
+                gone.append(old)
+                other.update(identifiers(' '.join(TYPE_HEAD.findall(old))))
+                other |= {item.name for item in cpp_text.classes(old)}
+            else:
+                other |= {name for name, _ in definitions(old, path)}
         if status != 'D' and path in tree.files:
             after |= definitions(tree.files[path], path)
     kept = {name for name, _ in after}
@@ -490,13 +643,22 @@ def stranded(tree, base, staged):
             if None in qualifiers or platform_only(path)
             or any(q in text for q in qualifiers)
         }
-        for number, line in enumerate(mention_lines(text), 1):
+        for number, line in enumerate(mention_lines(path, text), 1):
             for match in pattern.finditer(line):
                 if match.group(1) in relevant:
                     mentions.setdefault(match.group(1), []).append((path, number))
+    for name in mentions.keys() - still_defined - other:
+        if owners[name] == {None}:
+            unrelated = enum_mentions(tree, gone, name, mentions[name])
+        elif None not in owners[name]:
+            unrelated = local_mentions(tree, gone, name, mentions[name])
+        else:
+            continue
+        left = Counter(mentions[name]) - unrelated
+        mentions[name] = list(left.elements())
     return sorted(
         (name, places) for name, places in mentions.items()
-        if name not in still_defined)
+        if places and name not in still_defined)
 
 
 def grown_classes(path, before, head, warnings):

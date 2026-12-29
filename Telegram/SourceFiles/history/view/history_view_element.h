@@ -19,6 +19,7 @@ class HistoryBlock;
 class HistoryItem;
 class UserData;
 struct HistoryMessageReply;
+struct HistoryMessageForwarded;
 struct PreparedServiceText;
 struct HistoryMessageReplyMarkup;
 class ReplyKeyboard;
@@ -140,6 +141,9 @@ public:
 		not_null<DocumentData*> document,
 		FullMsgId context,
 		bool showInMediaView = false) = 0;
+	[[nodiscard]] virtual QRect elementViewport(not_null<const Element*>) {
+		return {};
+	}
 	virtual bool elementScrollToLocalY(
 		not_null<const Element*> view,
 		int localTop) = 0;
@@ -161,6 +165,9 @@ public:
 		const FullMsgId &context) = 0;
 	virtual void elementHandleViaClick(not_null<UserData*> bot) = 0;
 	virtual ElementChatMode elementChatMode() = 0;
+	virtual bool elementBubblelessIncoming() {
+		return false;
+	}
 	virtual not_null<Ui::PathShiftGradient*> elementPathShiftGradient() = 0;
 	virtual void elementReplyTo(const FullReplyTo &to) = 0;
 	virtual void elementStartInteraction(not_null<const Element*> view) = 0;
@@ -472,6 +479,7 @@ public:
 		HeavyCustomEmoji         = 0x1000,
 		SummaryShown             = 0x2000,
 		UnavailableReasonShown   = 0x4000,
+		Bubbleless               = 0x8000,
 	};
 	using Flags = base::flags<Flag>;
 	friend inline constexpr auto is_flag_type(Flag) { return true; }
@@ -492,6 +500,8 @@ public:
 	[[nodiscard]] ReplyKeyboard *inlineReplyKeyboard() const;
 	[[nodiscard]] Context context() const;
 	void refreshDataId();
+	virtual void refreshBubbleless() {
+	}
 
 	[[nodiscard]] PeerData *displayFrom() const;
 
@@ -514,6 +524,7 @@ public:
 
 	void addVerticalMargins(int top, int bottom);
 
+	void mediaHeightChanged(int delta);
 	void setPendingResize();
 	[[nodiscard]] bool pendingResize() const;
 	[[nodiscard]] bool isUnderCursor() const;
@@ -527,6 +538,15 @@ public:
 
 	[[nodiscard]] bool isTopicRootReply() const;
 
+	[[nodiscard]] bool bubbleless() const;
+	[[nodiscard]] const style::margins &bubblePadding() const;
+	[[nodiscard]] bool hasPlainNameLine() const;
+	[[nodiscard]] virtual bool hasPlainReply() const {
+		return false;
+	}
+	[[nodiscard]] QRect plainUserpicGeometry() const;
+	[[nodiscard]] int plainReplyHeight() const;
+	[[nodiscard]] int plainLinesHeight() const;
 	[[nodiscard]] bool hidesBottomInfo() const;
 	[[nodiscard]] int skipBlockWidth() const;
 	[[nodiscard]] int skipBlockHeight() const;
@@ -631,8 +651,6 @@ public:
 	[[nodiscard]] virtual MessageSelection adjustSelection(
 		const MessageSelection &selection,
 		TextSelectType type) const;
-	[[nodiscard]] virtual TextSelection selectionForEdit(
-		const MessageSelection &selection) const;
 	[[nodiscard]] virtual bool selectionContains(
 		const MessageSelection &selection,
 		const TextState &state) const;
@@ -667,9 +685,11 @@ public:
 	[[nodiscard]] virtual bool displayFromPhoto() const;
 	[[nodiscard]] virtual bool hasFromName() const;
 	[[nodiscard]] bool displayReply() const;
+	[[nodiscard]] const Reply *headerReply() const;
 	[[nodiscard]] virtual bool displayFromName() const;
 	[[nodiscard]] virtual TopicButton *displayedTopicButton() const;
 	[[nodiscard]] virtual bool displayForwardedFrom() const;
+	[[nodiscard]] const HistoryMessageForwarded *headerForwarded() const;
 	[[nodiscard]] virtual bool hasOutLayout() const;
 	[[nodiscard]] bool hasRightLayout() const;
 	[[nodiscard]] virtual bool drawBubble() const;
@@ -839,6 +859,8 @@ protected:
 
 	void clearSpecialOnlyEmoji();
 	void checkSpecialOnlyEmoji();
+
+	[[nodiscard]] bool setBubbleless(bool bubbleless);
 
 	void setupReactions(Element *replacing);
 	void refreshReactions();

@@ -167,7 +167,7 @@ parts:
   patches:
     source: https://github.com/desktop-app/patches.git
     source-depth: 1
-    source-commit: cd9c2782daac50d674a02c696dae4d257a1ea4b2
+    source-commit: 0d3c64f3fc7703e7f54379b178bf8568ba6dda77
     plugin: nil
     override-pull: |
       craftctl default
@@ -628,7 +628,7 @@ parts:
   webrtc:
     source: https://github.com/desktop-app/tg_owt.git
     source-depth: 1
-    source-commit: b0f60203a4348eb4062346a18276170a499f9234
+    source-commit: 6ead2b16525ec47a88c5fabce5169c5267577df7
     plugin: cmake
     build-environment:
       - CXXFLAGS: ${CXXFLAGS:+$CXXFLAGS }-include /usr/include/c++/$(c++ -dumpversion)/math.h

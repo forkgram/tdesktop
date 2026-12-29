@@ -12,8 +12,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 class QPainter;
 
+namespace style {
+struct HistoryFileLayout;
+} // namespace style
+
 struct HistoryDocumentNamed;
 struct HistoryDocumentThumbed;
+class HistoryDocumentVoice;
 
 namespace Data {
 class DocumentMedia;
@@ -74,7 +79,9 @@ public:
 		return false;
 	}
 	QMargins bubbleMargins() const override;
+	int bubbleWidthLimit() const override;
 
+	QMargins paddingForGrouping() const override;
 	QSize sizeForGroupingOptimal(int maxWidth, bool last) const override;
 	QSize sizeForGrouping(int width) const override;
 	int widenGroupingMaxWidth(int current, bool last) override;
@@ -118,6 +125,13 @@ private:
 		Grouped,
 	};
 
+	[[nodiscard]] const style::HistoryFileLayout &fileLayout(
+		bool thumbed,
+		LayoutMode mode = LayoutMode::Full) const;
+	[[nodiscard]] int countTopMinus() const;
+	[[nodiscard]] int transcribeSkip() const;
+	[[nodiscard]] int controlsWidth(int width) const;
+
 	void draw(
 		QPainter &p,
 		const PaintContext &context,
@@ -158,10 +172,19 @@ private:
 		int availableWidth,
 		std::optional<int> positionMs,
 		TextSelection selection) const;
-	[[nodiscard]] bool validateTranscribeHighlight(
+	void validateTranscribeHighlight(
 		std::optional<int> positionMs,
 		int availableWidth,
 		float64 ratio) const;
+	void validateTranscribeLayout(
+		not_null<const HistoryDocumentVoice*> voice,
+		int captionw) const;
+	void validateTranscribeExcerpt(
+		not_null<const HistoryDocumentVoice*> voice,
+		int captionw) const;
+	[[nodiscard]] QRect transcribeShowMoreRect(
+		not_null<const HistoryDocumentVoice*> voice,
+		int top) const;
 	[[nodiscard]] int thumbedLinkMaxWidth() const;
 
 	[[nodiscard]] bool downloadInCorner() const;
@@ -216,6 +239,10 @@ bool DrawThumbnailAsSongCover(
 	const std::shared_ptr<Data::DocumentMedia> &dataMedia,
 	const QRect &rect,
 	const style::color *selectionOverlay = nullptr);
+
+[[nodiscard]] const style::HistoryFileLayout &DocumentFileLayout(
+	not_null<const Element*> view,
+	bool thumbed);
 
 rpl::producer<> TTLVoiceStops(FullMsgId fullId);
 
